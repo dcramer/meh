@@ -5,6 +5,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
@@ -56,7 +57,7 @@ fun ProfileUsage(profile: JSONObject, open: () -> Unit) {
             ProfileHead(profile, Modifier.weight(1f))
             Icon("chevron-right", 14.dp)
         }
-        val windows = profile.rows("windows")
+        val windows = remember(profile) { profile.typed<List<LimitWindow>>("windows") }
         if (windows.isNotEmpty()) Meters(windows)
         if (!profile.isNull("note")) Text(profile.str("note"), style = Type.control, color = look.quiet)
     }

@@ -30,22 +30,21 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlin.math.roundToInt
-import org.json.JSONObject
 
 @Composable
 fun NotificationsScreen(gateway: Gateway, showSidebar: (() -> Unit)?, go: (String) -> Unit) {
     val look = LocalLook.current
     var security by rememberSaveable { mutableStateOf(false) }
-    val history = gateway.state.obj("history")
-    val days = history?.rows("days").orEmpty()
-    val shown = days.flatMap { it.rows("lines") }
-    val todos = if (history == null) emptyList() else gateway.state.rows("todos")
-    val updates = if (history?.bool("is_security") == false) gateway.state.rows("updates") else emptyList()
-    val automationFindings = if (history?.bool("is_security") == false) gateway.state.rows("automation_findings") else emptyList()
-    val readable = shown.filter { it.bool("can_read") }.map { it.str("id") }
-    val news = if (LocalCovered.current) "" else gateway.state.str("news")
+    val history = gateway.view.history
+    val days = history?.days.orEmpty()
+    val shown = days.flatMap { it.lines }
+    val todos = if (history == null) emptyList() else gateway.view.todos
+    val updates = if (history?.isSecurity == false) gateway.view.updates else emptyList()
+    val automationFindings = if (history?.isSecurity == false) gateway.view.automationFindings else emptyList()
+    val readable = shown.filter { it.canRead }.map { it.id }
+    val news = gateway.view.news.takeIf { !LocalCovered.current }
     LifecycleResumeEffect(news) {
-        if (news.isNotEmpty()) gateway.ask("see_notifications")
+        if (news != null) gateway.ask("see_notifications")
         onPauseOrDispose {}
     }
     LaunchedEffect(security) { gateway.ask("history", "on" to true, "security" to security) }
@@ -59,7 +58,7 @@ fun NotificationsScreen(gateway: Gateway, showSidebar: (() -> Unit)?, go: (Strin
                         gateway.ask("read_notifications", "ids" to readable)
                     }
                 }
-                if (!security && history?.bool("can_clear") == true) {
+                if (!security && history?.canClear == true) {
                     IconButton("brush-cleaning", "Clear all") {
                         gateway.ask("clear_notifications", "ids" to readable)
                     }
@@ -73,34 +72,34 @@ fun NotificationsScreen(gateway: Gateway, showSidebar: (() -> Unit)?, go: (Strin
                 Modifier.widthIn(max = 640.dp).fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = margin)
             ) {
-                itemsIndexed(todos, key = { _, row -> row.str("key") }) { at, row ->
+                itemsIndexed(todos, key = { _, row -> row.key }) { at, row ->
                     TodoRow(gateway, row, at == 0, at == todos.lastIndex)
                 }
                 if (todos.isNotEmpty()) item { Spacer(Modifier.height(8.dp)) }
-                items(updates, key = { "update-" + it.str("key") }) { UpdateRow(it) }
+                items(updates, key = { "update-" + it.key }) { UpdateRow(it) }
                 if (automationFindings.isNotEmpty()) {
                     item("automations-heading") {
                         Box(Modifier.heightIn(min = Size.row).padding(top = 14.dp, bottom = 2.dp), Alignment.CenterStart) {
                             Text("Automations", Modifier.semantics { heading() }, style = Type.heading, color = look.text)
                         }
                     }
-                    items(automationFindings, key = { "finding-" + it.str("id") }) { finding ->
+                    items(automationFindings, key = { "finding-" + it.id }) { finding ->
                         AutomationFindingRow(gateway, finding, go)
                     }
                 }
                 for (day in days) {
                     item {
                         Box(Modifier.heightIn(min = Size.row).padding(top = 14.dp, bottom = 2.dp), Alignment.CenterStart) {
-                            Text(day.str("name"), Modifier.semantics { heading() }, style = Type.heading, color = look.text)
+                            Text(day.name, Modifier.semantics { heading() }, style = Type.heading, color = look.text)
                         }
                     }
-                    items(day.rows("lines"), key = { it.str("id") }) { line -> NotificationRow(gateway, line, go) }
+                    items(day.lines, key = { it.id }) { line -> NotificationRow(gateway, line, go) }
                 }
-                if (history?.bool("complete") == false) item {
+                if (history?.complete == false) item {
                     Spacer(Modifier.height(1.dp))
                     LaunchedEffect(shown.size) { gateway.ask("older_history") }
                 }
-                if (history?.isNull("ends_with") == false) item { EmptyLine(history.str("ends_with")) }
+                if (history?.endsWith != null) item { EmptyLine(history.endsWith) }
             }
         }
     }
@@ -112,16 +111,16 @@ private fun EmptyLine(words: String) {
 }
 
 @Composable
-private fun NotificationRow(gateway: Gateway, line: JSONObject, go: (String) -> Unit) {
+private fun NotificationRow(gateway: Gateway, line: NotificationLine, go: (String) -> Unit) {
     val look = LocalLook.current
-    val id = line.str("id")
-    val thread = line.str("thread")
-    val security = line.obj("security")
-    val within = security?.str("thread").orEmpty()
+    val id = line.id
+    val thread = line.thread.orEmpty()
+    val security = line.security
+    val within = security?.thread.orEmpty()
     val actions = buildList<Pair<String, () -> Unit>> {
-        if (line.bool("can_read")) add("Mark as read" to { gateway.ask("read_notifications", "ids" to listOf(id)) })
-        if (line.bool("can_put_back")) add("Mark as unread" to { gateway.act(thread, "unread") })
-        if (line.bool("can_restore")) add("Restore" to {
+        if (line.canRead) add("Mark as read" to { gateway.ask("read_notifications", "ids" to listOf(id)) })
+        if (line.canPutBack) add("Mark as unread" to { gateway.act(thread, "unread") })
+        if (line.canRestore) add("Restore" to {
             gateway.ask("read_notifications", "ids" to listOf(id))
             gateway.act(thread, "restore")
         })
@@ -129,59 +128,59 @@ private fun NotificationRow(gateway: Gateway, line: JSONObject, go: (String) -> 
     }
     val open: (() -> Unit)? = when {
         thread.isNotEmpty() -> ({ go(thread) })
-        line.bool("takes_a_click") -> ({ gateway.ask("turn_security", "entry" to id) })
+        line.takesAClick -> ({ gateway.ask("turn_security", "entry" to id) })
         else -> null
     }
-    val short = line.str("in_short")
-    val hasBelow = if (security != null) short.isNotEmpty() else !line.isNull("within") || !line.isNull("words")
+    val short = security?.summary.orEmpty()
+    val hasBelow = if (security != null) short.isNotEmpty() else line.within != null || line.words != null
     SwipeRow(
         actions, if (hasBelow) 56.dp else Size.row,
-        Modifier.semantics { contentDescription = line.str("aloud") }, open
+        Modifier.semantics { contentDescription = line.aloud }, open
     ) {
-        val unread = line.bool("is_unread")
-        val tone = enumNamed<Tone>(line.str("tone"))
+        val unread = line.isUnread
+        val tone = line.tone
         val tint = if (tone != null) look.colour(tone) else if (unread) look.text else look.faint
-        val isUpdate = !line.isNull("logo")
-        if (isUpdate) Icon(line.str("logo"), color = look.quiet) else Icon(line.str("icon"), color = tint)
+        val isUpdate = line.logo != null
+        if (line.logo != null) Icon(line.logo, color = look.quiet) else Icon(line.icon, color = tint)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (isUpdate) NameAndVersion(line, "title", look.thread)
+            if (isUpdate) NameAndVersion(line.title, line.version, look.thread)
             else Text(
-                line.str("title"), style = if (unread) Type.sans(Size.control, FontWeight.SemiBold) else Type.control,
+                line.title, style = if (unread) Type.sans(Size.control, FontWeight.SemiBold) else Type.control,
                 color = if (unread) look.text else look.thread, maxLines = if (security == null) 1 else 2, overflow = TextOverflow.Ellipsis
             )
             if (security != null && hasBelow) {
                 Text(short, style = Type.note, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
             } else if (hasBelow) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (!line.isNull("within")) Within(line.str("within"))
-                    if (!line.isNull("words")) {
-                        Text(line.str("words"), style = Type.note, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (line.within != null) Within(line.within)
+                    if (line.words != null) {
+                        Text(line.words, style = Type.note, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (security == null && line.str("detail").isNotEmpty()) Text(line.str("detail"), style = Type.note, color = look.faint)
-            Text(line.str("when"), style = Type.note, color = look.faint)
+            if (security == null && line.detail.isNotEmpty()) Text(line.detail, style = Type.note, color = look.faint)
+            Text(line.age, style = Type.note, color = look.faint)
         }
-        if (isUpdate) Icon(line.str("icon"), color = look.faint) else StateMark(rowState(line.str("state")))
+        if (isUpdate) Icon(line.icon, color = look.faint) else StateMark(line.state)
     }
-    val proof = security?.rows("proof").orEmpty()
+    val proof = security?.proof.orEmpty()
     if (proof.isNotEmpty()) ProofRows(
-        proof, security?.bool("has_more") == true, Modifier.padding(top = 4.dp, bottom = 12.dp), RoundedCornerShape(Rounded.card)
+        proof, security?.hasMore == true, Modifier.padding(top = 4.dp, bottom = 12.dp), RoundedCornerShape(Rounded.card)
     )
 }
 
 @Composable
-private fun AutomationFindingRow(gateway: Gateway, finding: JSONObject, go: (String) -> Unit) {
+private fun AutomationFindingRow(gateway: Gateway, finding: AutomationFindingLine, go: (String) -> Unit) {
     val look = LocalLook.current
-    val id = finding.str("id")
-    val thread = finding.str("thread")
-    val isError = finding.bool("is_error")
-    val ownerName = finding.str("owner_name")
-    val summary = finding.str("summary")
+    val id = finding.id
+    val thread = finding.thread.orEmpty()
+    val isError = finding.isError
+    val ownerName = finding.ownerName
+    val summary = finding.summary
     val actions = buildList<Pair<String, () -> Unit>> {
-        if (finding.bool("can_dismiss")) {
+        if (finding.canDismiss) {
             add("Dismiss" to { gateway.ask("dismiss_automation_findings", "runs" to listOf(id)) })
         }
         if (thread.isNotEmpty()) add("Open run" to { go(thread) })
@@ -189,12 +188,12 @@ private fun AutomationFindingRow(gateway: Gateway, finding: JSONObject, go: (Str
     val open: (() -> Unit)? = if (thread.isNotEmpty()) ({ go(thread) }) else null
     SwipeRow(
         actions, 56.dp,
-        Modifier.semantics { contentDescription = finding.str("aloud") }, open
+        Modifier.semantics { contentDescription = finding.aloud }, open
     ) {
         Icon(Icons.automations, color = if (isError) look.failed else look.text)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                finding.str("automation_name"),
+                finding.automationName,
                 style = Type.sans(Size.control, FontWeight.SemiBold),
                 color = look.text,
                 maxLines = 1,
@@ -207,13 +206,13 @@ private fun AutomationFindingRow(gateway: Gateway, finding: JSONObject, go: (Str
                 }
             }
         }
-        Text(finding.str("when"), style = Type.note, color = look.faint)
+        Text(finding.age, style = Type.note, color = look.faint)
         StateMark(if (isError) RowState.Failed else RowState.Unread)
     }
 }
 
 @Composable
-internal fun ProofRows(proof: List<JSONObject>, hasMore: Boolean, modifier: Modifier, shape: Shape) {
+internal fun ProofRows(proof: List<Proof>, hasMore: Boolean, modifier: Modifier, shape: Shape) {
     val look = LocalLook.current
     Column(modifier.fillMaxWidth().clip(shape), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         for (its in proof) Column {
@@ -221,21 +220,21 @@ internal fun ProofRows(proof: List<JSONObject>, hasMore: Boolean, modifier: Modi
                 Modifier.fillMaxWidth().background(look.raise).padding(horizontal = 12.dp, vertical = 9.dp),
                 Arrangement.spacedBy(10.dp), Alignment.CenterVertically
             ) {
-                Text(its.str("name"), Modifier.weight(1f), style = Type.mono(Size.note), color = look.text)
-                Text(its.str("word"), style = Type.note, color = look.quiet)
+                Text(its.name, Modifier.weight(1f), style = Type.mono(Size.note), color = look.text)
+                Text(its.word, style = Type.note, color = look.quiet)
             }
-            val text = its.rows("text")
+            val text = its.text
             if (text.isNotEmpty()) Column(
                 Modifier.fillMaxWidth().background(if (look.isDark) look.deep else look.raise).padding(vertical = 6.dp)
             ) {
                 for (line in text) {
-                    val ground = when (line.str("mark")) {
-                        "added" -> look.addedRow
-                        "removed" -> look.removedRow
-                        else -> Color.Transparent
+                    val ground = when (line.mark) {
+                        ProofMark.Added -> look.addedRow
+                        ProofMark.Removed -> look.removedRow
+                        ProofMark.Same -> Color.Transparent
                     }
                     Text(
-                        line.str("text"), Modifier.fillMaxWidth().background(ground).padding(horizontal = 12.dp, vertical = 2.dp),
+                        line.text, Modifier.fillMaxWidth().background(ground).padding(horizontal = 12.dp, vertical = 2.dp),
                         style = Type.mono(Size.note), color = look.text
                     )
                 }

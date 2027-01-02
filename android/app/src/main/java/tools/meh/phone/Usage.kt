@@ -37,7 +37,7 @@ fun ProfileHead(profile: JSONObject, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun Meters(windows: List<JSONObject>) {
+fun Meters(windows: List<LimitWindow>) {
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val count = ((maxWidth + 20.dp) / 150.dp.grown).toInt().coerceAtLeast(1)
         val width = (maxWidth - 20.dp * (count - 1)) / count
@@ -52,13 +52,13 @@ fun Meters(windows: List<JSONObject>) {
 }
 
 @Composable
-internal fun Meter(window: JSONObject, modifier: Modifier) {
+internal fun Meter(window: LimitWindow, modifier: Modifier) {
     val look = LocalLook.current
-    val left = window.optDouble("left").takeIf { it.isFinite() }?.toFloat()
-    val label = window.str("says_left").takeIf { it.isNotBlank() }
+    val left = window.left?.toFloat()
+    val label = window.saysLeft
         ?: left?.let { "${it.roundToInt()}% left" }
-    val name = window.str("name")
-    val resets = window.str("resets")
+    val name = window.name
+    val resets = window.resets
     Column(
         modifier.clearAndSetSemantics {
             contentDescription = listOfNotNull(name, label, resets.ifBlank { null }).joinToString(", ")
@@ -74,7 +74,7 @@ internal fun Meter(window: JSONObject, modifier: Modifier) {
                 (left / 100f).coerceIn(0f, 1f),
                 tween(if (LocalStill.current) 0 else Motion.usual, easing = Motion.curve)
             )
-            HatchMeter(share, if (window.bool("low")) look.text else look.quiet, Modifier.height(6.dp))
+            HatchMeter(share, if (window.low) look.text else look.quiet, Modifier.height(6.dp))
         }
         if (resets.isNotEmpty()) Text(resets, style = Type.note, color = look.quiet)
     }

@@ -1,4 +1,4 @@
-use crate::services::{ServiceAct, offers_key};
+use crate::services::offers_key;
 use meh_client::{
     client_state::ClientState,
     connectors, devices,
@@ -22,6 +22,7 @@ use meh_link::{
     pairing::DeviceKind,
     shared::{McpServer, ToolOwner},
 };
+use meh_phone_api::ServiceAction;
 use meh_proto::id::{ConnectorId, PermissionId, ThreadId};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -43,7 +44,7 @@ struct OpenSheet {
 
 enum Origin {
     Thread(ThreadId),
-    Settings(ServiceAct),
+    Settings(ServiceAction),
 }
 
 enum SheetKind {
@@ -169,7 +170,7 @@ impl PermissionSheet {
         &mut self,
         board: &ClientState,
         whose: ToolOwner,
-        act: ServiceAct,
+        act: ServiceAction,
     ) -> Result<u64, String> {
         if !may_set_keys(board) {
             return Err(ADD_KEY_ELSEWHERE.to_owned());
@@ -181,7 +182,9 @@ impl PermissionSheet {
         } = &mut step.kind
         {
             let key = match &act {
-                ServiceAct::SetKey { name } => Some(connectors::key_of(&board.index, whose, name)),
+                ServiceAction::SetKey { name } => {
+                    Some(connectors::key_of(&board.index, whose, name))
+                }
                 _ => None,
             };
             *is_set = key.as_ref().is_some_and(|key| key.is_set);
@@ -1349,7 +1352,7 @@ mod tests {
             }
         };
         let can = || ["first", "second"].map(|name| Can::SetKey { name: name.into() });
-        let second = || ServiceAct::SetKey {
+        let second = || ServiceAction::SetKey {
             name: "second".into(),
         };
         let (_rt, mut board, own, _) = board_with_phone(false);
@@ -1412,7 +1415,9 @@ mod tests {
             can.clone(),
         );
         let mut sheet = PermissionSheet::default();
-        sheet.open_key(&board, owner, ServiceAct::AddKey).unwrap();
+        sheet
+            .open_key(&board, owner, ServiceAction::AddKey)
+            .unwrap();
         let shown = sheet.news(&board, |_| None).unwrap()["sheet"].clone();
         assert_eq!(shown["title"], "Add a key for Acme");
         assert_eq!(shown["connect_key"]["header_label"], "Header");
@@ -1426,7 +1431,9 @@ mod tests {
                 secrets: vec![],
             };
         });
-        sheet.open_key(&board, owner, ServiceAct::AddKey).unwrap();
+        sheet
+            .open_key(&board, owner, ServiceAction::AddKey)
+            .unwrap();
         let shown = sheet.news(&board, |_| None).unwrap()["sheet"].clone();
         let key = &shown["connect_key"];
         assert_eq!(key["header_label"], "Environment variable");

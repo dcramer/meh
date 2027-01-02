@@ -48,21 +48,61 @@ extension Gateway {
     }
 }
 
-struct SpeechWord: Codable, Identifiable, Equatable, Sendable {
-    let word: String
-    let heardAs: [String]
-
-    var id: String { word }
-}
-
+extension AutomationFindingLine: Identifiable {}
+extension ConnectorInfo: Identifiable {}
 extension DeviceInfo: Identifiable {}
+extension ExtensionInfo: Identifiable {}
+extension ExtensionProfileRef: Identifiable {}
+extension KeyChoice: Identifiable {}
+extension NotificationLine: Identifiable {}
+extension OAuthProviderChoice: Identifiable {}
 extension PinnedArtifact: Identifiable {}
+extension ProfileDevice: Identifiable {}
+extension ProfileInfo: Identifiable {}
 extension ProjectInfo: Identifiable {}
 extension SidebarArtifact: Identifiable {}
 extension SidebarSection: Identifiable {}
+extension SkillSourceInfo: Identifiable {}
+extension SkillSourceSkill: Identifiable {}
 extension ThreadArtifactItem: Identifiable {}
 extension ThreadArtifactsSheet: Identifiable {
     var id: String { thread }
+}
+
+extension AgentChoice: Identifiable {
+    var id: String { harness }
+}
+
+extension AgentUpdateBehind: Identifiable {
+    var id: String { device }
+}
+
+extension ExtensionPageRef: Identifiable {
+    var id: String { "\(extensionId)/\(page ?? "")" }
+}
+
+extension NotificationDay: Identifiable {
+    var id: String { name }
+}
+
+extension ProfileEnvVar: Identifiable {
+    var id: String { name }
+}
+
+extension ProviderAgent: Identifiable {
+    var id: String { harness }
+}
+
+extension SpeechWord: Identifiable {
+    var id: String { word }
+}
+
+extension Todo: Identifiable {
+    var id: String { key }
+}
+
+extension UpdateLine: Identifiable {
+    var id: String { key }
 }
 
 extension SidebarRow: Identifiable {
@@ -84,97 +124,10 @@ extension ThreadInfo {
     }
 }
 
-struct ProfileDevice: Codable, Identifiable, Equatable, Sendable {
-    let id: String
-    let name: String
-    let icon: String
-    let signedIn: Bool
-    let canSignIn: Bool
-    let detail: String
-}
-
-struct AgentUpdateBehind: Codable, Identifiable, Equatable, Sendable {
-    let device: String
-    let name: String
-    let version: String
-    let words: String
-    let wentWrong: Bool
-
-    var id: String { device }
-}
-
-struct AgentUpdateInfo: Codable, Equatable, Sendable {
-    let name: String
-    let title: String
-    let checked: String
-    let act: String?
-    let behind: [AgentUpdateBehind]
-}
-
-struct ProfileEnvVar: Codable, Identifiable, Equatable, Sendable {
-    let name: String
-    let value: String
-    var id: String { name }
-}
-
-struct ProfileInfo: Codable, Identifiable, Equatable, Sendable {
-    let id: String
-    let name: String
-    let agent: String
-    let harness: String
-    let icon: String
-    let account: String
-    let group: String?
-    let env: [ProfileEnvVar]
-    let needs: String?
-    let says: String
-    let isLow: Bool
-    let needsYou: Bool
-    let lacksAModel: Bool?
-    let key: String?
-    let provider: String?
-    let same: [String]
-    let signInButton: String?
-    let signInOn: String?
-    let isShared: Bool
-    let isOauthProvider: Bool?
-    let canSignInAgain: Bool
-    let signInMethod: String?
-    let devices: [ProfileDevice]
-    let devicesSay: String
-    let removeSummary: String
-    let limits: ProfileLimits?
-    let agentUpdate: AgentUpdateInfo?
-    let hasUpdate: Bool
-    let aloud: String
-}
-
-struct AgentChoice: Codable, Identifiable, Equatable, Sendable {
-    let harness: String
-    let name: String
-    let icon: String
-    let siteName: String?
-    var id: String { harness }
-}
-
 struct SignInPrompt: Equatable, Sendable {
     let profile: String
     let device: String?
     let habitat: String?
-}
-
-struct Todo: Decodable, Identifiable, Equatable, Sendable {
-    let key: String
-    let words: String
-    let icon: String
-    let isWarning: Bool
-    let signIn: String?
-    let inBrowser: Bool
-    let canWait: Bool
-    let actions: [DeviceAction]?
-    let openDevices: Bool?
-    let proof: [Proof]?
-    var id: String { key }
 }
 
 enum SignInSheet: Identifiable, Equatable, Sendable {
@@ -211,48 +164,6 @@ struct WentOn: Equatable, Sendable {
     let thread: String?
     let project: String?
     let from: String?
-}
-
-private struct ViewHeard: Decodable {
-    let typed: PhoneView
-    let rest: UntypedView
-
-    init(from decoder: any Decoder) throws {
-        typed = try PhoneView(from: decoder)
-        rest = try UntypedView(from: decoder)
-    }
-}
-
-private struct UntypedView: Decodable {
-    let synced: Bool
-    let greeting: String
-    let illustration: String
-    let allQuiet: String
-    let workers: Int
-    let conversationView: String?
-    let manages: Bool
-    let canOperate: Bool?
-    let canAdmin: Bool?
-    let canCreateSpace: Bool?
-    let words: [SpeechWord]
-    let profiles: [ProfileInfo]
-    let connectors: [ConnectorInfo]?
-    let skillSources: [SkillSourceInfo]?
-    let extensions: [ExtensionInfo]?
-    let settings: SettingsSummary?
-    let todos: [Todo]
-    let signIns: [String]
-    let groups: [String]
-    let agentChoices: [AgentChoice]
-    let waysToPay: WaysToPay
-    let news: RowState?
-    let updates: [UpdateLine]
-    let updating: UpdateMark?
-    let unread: [NotificationLine]
-    let automationFindings: [AutomationFindingLine]?
-    let pushRelay: Bool
-    let newNeedsProject: Bool?
-    let history: NotificationHistory?
 }
 
 struct Alert: Sendable {
@@ -340,7 +251,7 @@ final class Gateway {
     var you: String?
     private(set) var greeting = ""
     private(set) var illustration = ""
-    private(set) var conversationView = "summary"
+    private(set) var conversationView = ConversationView.summary
     private(set) var allQuiet = ""
     private(set) var workers = 0
     var pinnedPages: [SidebarPage] = []
@@ -371,7 +282,7 @@ final class Gateway {
     var settingsSummary: SettingsSummary = .empty
     var groups: [String] = []
     var agentChoices: [AgentChoice] = []
-    var waysToPay: WaysToPay?
+    var billingOptions: BillingOptions?
     private(set) var todos: [Todo] = []
     private(set) var signIns: [String] = []
     var signInSheet: SignInSheet?
@@ -1270,48 +1181,47 @@ final class Gateway {
     }
 
     private func hearView(_ data: Data) {
-        guard let heard = Self.read(ViewHeard.self, from: data) else { return }
-        let (typed, view) = (heard.typed, heard.rest)
+        guard let view = Self.read(PhoneView.self, from: data) else { return }
         greeting = view.greeting
         illustration = view.illustration
         allQuiet = view.allQuiet
         workers = view.workers
-        pinnedPages = typed.pages
-        pinnedArtifacts = typed.pinnedArtifacts
-        artifactGlyphs = typed.artifactGlyphs
-        pageGroups = typed.pageGroups
-        unpinnedPagesUnread = typed.unpinnedPagesUnread
-        sections = typed.sections
-        waiting = typed.waiting
-        last = typed.last
-        conversationView = view.conversationView ?? "summary"
-        threads = typed.threads
-        projects = typed.projects
-        devices = typed.devices.devices
-        devicesSay = typed.devices.says
-        devicesAreOld = typed.devices.isOld
+        pinnedPages = view.pages
+        pinnedArtifacts = view.pinnedArtifacts
+        artifactGlyphs = view.artifactGlyphs
+        pageGroups = view.pageGroups
+        unpinnedPagesUnread = view.unpinnedPagesUnread
+        sections = view.sections
+        waiting = view.waiting
+        last = view.last
+        conversationView = view.conversationView
+        threads = view.threads
+        projects = view.projects
+        devices = view.devices.devices
+        devicesSay = view.devices.says
+        devicesAreOld = view.devices.isOld
         manages = view.manages
-        canOperate = view.canOperate ?? true
-        canAdmin = view.canAdmin ?? false
-        canCreateSpace = view.canCreateSpace ?? false
+        canOperate = view.canOperate
+        canAdmin = view.canAdmin
+        canCreateSpace = view.canCreateSpace
         words = view.words
         profiles = view.profiles
-        connectors = view.connectors ?? []
-        skillSources = view.skillSources ?? []
-        extensions = view.extensions ?? []
-        settingsSummary = view.settings ?? .empty
+        connectors = view.connectors
+        skillSources = view.skillSources
+        extensions = view.extensions
+        settingsSummary = view.settings
         todos = view.todos
         signIns = view.signIns
         groups = view.groups
         agentChoices = view.agentChoices
-        waysToPay = view.waysToPay
+        billingOptions = view.billingOptions
         news = view.news
         updates = view.updates
         updating = view.updating
         unread = view.unread
-        automationFindings = view.automationFindings ?? []
+        automationFindings = view.automationFindings
         pushRelay = view.pushRelay
-        newNeedsProject = view.newNeedsProject ?? false
+        newNeedsProject = view.newNeedsProject
         history = view.history
         isSynced = view.synced
         hasView = true
@@ -1427,10 +1337,8 @@ final class Gateway {
         tell(["ask": "start_connect_sign_in"])
     }
 
-    func act(_ act: ServiceAct, on owner: String) {
-        var its = ["kind": act.kind]
-        if let name = act.name { its["name"] = name }
-        tell(["ask": "act_on_service", "owner": owner, "act": its])
+    func act(_ action: ServiceAction, on owner: String) {
+        tell(["ask": "act_on_service", "owner": owner, "act": action.said])
     }
 
     func lookAtService(_ owner: String?) {

@@ -102,7 +102,7 @@ class ThreadCard {
         return when (path.lastOrNull()) {
             null -> true
             pullsPage -> info.pr?.each.orEmpty().size > 1
-            usagePage -> gateway.state.rows("profiles").any { it.str("id") == info.profile }
+            usagePage -> gateway.view.profiles.any { it.id == info.profile }
             else -> list(gateway) != null
         }
     }
@@ -216,10 +216,10 @@ private fun Menu(gateway: Gateway, card: ThreadCard, acts: Acts, thread: String,
         CardLine("Model", info.modelName, enabled = false, mark = { Icon("cpu", 18.dp) }) {}
     }
     if (usage.isNotEmpty()) {
-        val opens = gateway.state.rows("profiles").any { it.str("id") == info.profile }
+        val opens = gateway.view.profiles.any { it.id == info.profile }
         CardLine(usagePage, usage, opens, enabled = opens, mark = { Icon("gauge", 18.dp) }) { card.go(usagePage) }
     }
-    val isTranscript = gateway.state.str("conversation_view") == "transcript"
+    val isTranscript = gateway.view.conversationView == ConversationView.Transcript
     CardLine(
         "View",
         if (isTranscript) "Transcript" else "Summary",

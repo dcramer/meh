@@ -1,5 +1,17 @@
 [
   {
+    "synced": false,
+    "greeting": "What's next?",
+    "illustration": "night",
+    "all_quiet": "All quiet.",
+    "workers": 0,
+    "conversation_view": "summary",
+    "manages": false,
+    "can_operate": false,
+    "can_admin": false,
+    "can_create_space": false,
+    "new_needs_project": false,
+    "push_relay": false,
     "pages": [],
     "page_groups": [],
     "unpinned_pages_unread": null,
@@ -14,9 +26,56 @@
       "says": "",
       "is_old": false
     },
-    "artifact_glyphs": []
+    "artifact_glyphs": [],
+    "groups": [],
+    "profiles": [],
+    "agent_choices": [],
+    "billing_options": {
+      "plans": [],
+      "oauth_providers": [],
+      "key_names": null,
+      "keys": []
+    },
+    "connectors": [],
+    "extensions": [],
+    "skill_sources": [],
+    "settings": {
+      "notify_finished": false,
+      "devices_needs_you": false,
+      "profiles_needs_you": false,
+      "connectors_needs_you": false,
+      "skills_needs_you": false,
+      "skills_say": "2 of 3",
+      "extensions_needs_you": false,
+      "search_devices": false,
+      "search_profiles": false,
+      "search_connectors": false,
+      "search_skills": false,
+      "search_extensions": false
+    },
+    "words": [],
+    "sign_ins": [],
+    "todos": [],
+    "news": null,
+    "unread": [],
+    "history": null,
+    "updates": [],
+    "updating": null,
+    "automation_findings": []
   },
   {
+    "synced": true,
+    "greeting": "What's next?",
+    "illustration": "night",
+    "all_quiet": "All quiet.",
+    "workers": 2,
+    "conversation_view": "transcript",
+    "manages": true,
+    "can_operate": true,
+    "can_admin": true,
+    "can_create_space": true,
+    "new_needs_project": true,
+    "push_relay": true,
     "pages": [
       {
         "id": "sentry/issues",
@@ -990,6 +1049,1308 @@
     "artifact_glyphs": [
       "house",
       "rocket"
+    ],
+    "groups": [
+      "Work"
+    ],
+    "profiles": [
+      {
+        "id": "01MB7PZCP4K48AX857ANA442AE",
+        "name": "Work Acme",
+        "agent": "Acme",
+        "harness": "acme",
+        "icon": "agent-acme",
+        "account": "Subscription",
+        "group": null,
+        "env": [],
+        "needs": null,
+        "says": "62% left",
+        "is_low": false,
+        "needs_you": false,
+        "lacks_a_model": false,
+        "key": null,
+        "provider": null,
+        "same": [
+          "01MB7PZCP4K48AX857ANA442AE"
+        ],
+        "sign_in_button": null,
+        "sign_in_on": null,
+        "sign_in_method": null,
+        "is_oauth_provider": false,
+        "can_sign_in_again": false,
+        "devices": [],
+        "devices_say": "None",
+        "remove_summary": "Its threads stay.",
+        "limits": null,
+        "agent_update": null,
+        "has_update": false,
+        "aloud": "Work Acme, 62% left"
+      },
+      {
+        "id": "01MB7PZCP4K48AX857ANA442AE",
+        "name": "Work Acme",
+        "agent": "Acme",
+        "harness": "acme",
+        "icon": "agent-acme",
+        "account": "Subscription",
+        "group": "Work",
+        "env": [
+          {
+            "name": "EDITOR",
+            "value": "vim"
+          }
+        ],
+        "needs": "Not signed in",
+        "says": "62% left",
+        "is_low": true,
+        "needs_you": true,
+        "lacks_a_model": true,
+        "key": "01MB7PZCP4K48AX857ANA442AE",
+        "provider": "openrouter",
+        "same": [
+          "01MB7PZCP4K48AX857ANA442AE"
+        ],
+        "sign_in_button": "Sign in",
+        "sign_in_on": "01MB7GXXKJNHCTDAEGTVSGYPSS",
+        "sign_in_method": null,
+        "is_oauth_provider": true,
+        "can_sign_in_again": true,
+        "devices": [
+          {
+            "id": "01MB7GXXKJNHCTDAEGTVSGYPSS",
+            "name": "studio",
+            "icon": "monitor",
+            "signed_in": true,
+            "can_sign_in": true,
+            "detail": "Signed in"
+          }
+        ],
+        "devices_say": "None",
+        "remove_summary": "Its threads stay.",
+        "limits": {
+          "windows": [
+            {
+              "name": "Weekly",
+              "left": null,
+              "says_left": null,
+              "low": false,
+              "resets": "Monday"
+            },
+            {
+              "name": "Weekly",
+              "left": 62.5,
+              "says_left": "62% left",
+              "low": true,
+              "resets": "Monday"
+            }
+          ],
+          "note": "Shown after the first reply."
+        },
+        "agent_update": {
+          "name": "Acme Code",
+          "title": "2.2.0 is available",
+          "checked": "Checked 3m ago",
+          "action": "update",
+          "behind": [
+            {
+              "device": "01MB7GXXKJNHCTDAEGTVSGYPSS",
+              "name": "studio",
+              "version": "2.1.1",
+              "words": "Couldn't update",
+              "went_wrong": true
+            }
+          ]
+        },
+        "has_update": true,
+        "aloud": "Work Acme, 62% left"
+      },
+      {
+        "id": "01MB7PZCP4K48AX857ANA442AE",
+        "name": "Work Acme",
+        "agent": "Acme",
+        "harness": "acme",
+        "icon": "agent-acme",
+        "account": "Subscription",
+        "group": null,
+        "env": [],
+        "needs": null,
+        "says": "62% left",
+        "is_low": false,
+        "needs_you": false,
+        "lacks_a_model": false,
+        "key": null,
+        "provider": null,
+        "same": [
+          "01MB7PZCP4K48AX857ANA442AE"
+        ],
+        "sign_in_button": null,
+        "sign_in_on": null,
+        "sign_in_method": null,
+        "is_oauth_provider": false,
+        "can_sign_in_again": false,
+        "devices": [],
+        "devices_say": "None",
+        "remove_summary": "Its threads stay.",
+        "limits": null,
+        "agent_update": {
+          "name": "Acme Code",
+          "title": "2.2.0 is available",
+          "checked": "Checked 3m ago",
+          "action": "check",
+          "behind": [
+            {
+              "device": "01MB7GXXKJNHCTDAEGTVSGYPSS",
+              "name": "studio",
+              "version": "2.1.1",
+              "words": "Couldn't update",
+              "went_wrong": true
+            }
+          ]
+        },
+        "has_update": false,
+        "aloud": "Work Acme, 62% left"
+      },
+      {
+        "id": "01MB7PZCP4K48AX857ANA442AE",
+        "name": "Work Acme",
+        "agent": "Acme",
+        "harness": "acme",
+        "icon": "agent-acme",
+        "account": "Subscription",
+        "group": null,
+        "env": [],
+        "needs": null,
+        "says": "62% left",
+        "is_low": false,
+        "needs_you": false,
+        "lacks_a_model": false,
+        "key": null,
+        "provider": null,
+        "same": [
+          "01MB7PZCP4K48AX857ANA442AE"
+        ],
+        "sign_in_button": null,
+        "sign_in_on": null,
+        "sign_in_method": "subscription",
+        "is_oauth_provider": false,
+        "can_sign_in_again": false,
+        "devices": [],
+        "devices_say": "None",
+        "remove_summary": "Its threads stay.",
+        "limits": null,
+        "agent_update": {
+          "name": "Acme Code",
+          "title": "2.2.0 is available",
+          "checked": "Checked 3m ago",
+          "action": null,
+          "behind": [
+            {
+              "device": "01MB7GXXKJNHCTDAEGTVSGYPSS",
+              "name": "studio",
+              "version": "2.1.1",
+              "words": "Couldn't update",
+              "went_wrong": true
+            }
+          ]
+        },
+        "has_update": false,
+        "aloud": "Work Acme, 62% left"
+      },
+      {
+        "id": "01MB7PZCP4K48AX857ANA442AE",
+        "name": "Work Acme",
+        "agent": "Acme",
+        "harness": "acme",
+        "icon": "agent-acme",
+        "account": "Subscription",
+        "group": null,
+        "env": [],
+        "needs": null,
+        "says": "62% left",
+        "is_low": false,
+        "needs_you": false,
+        "lacks_a_model": false,
+        "key": null,
+        "provider": null,
+        "same": [
+          "01MB7PZCP4K48AX857ANA442AE"
+        ],
+        "sign_in_button": null,
+        "sign_in_on": null,
+        "sign_in_method": "plan",
+        "is_oauth_provider": false,
+        "can_sign_in_again": false,
+        "devices": [],
+        "devices_say": "None",
+        "remove_summary": "Its threads stay.",
+        "limits": null,
+        "agent_update": {
+          "name": "Acme Code",
+          "title": "2.2.0 is available",
+          "checked": "Checked 3m ago",
+          "action": null,
+          "behind": [
+            {
+              "device": "01MB7GXXKJNHCTDAEGTVSGYPSS",
+              "name": "studio",
+              "version": "2.1.1",
+              "words": "Couldn't update",
+              "went_wrong": true
+            }
+          ]
+        },
+        "has_update": false,
+        "aloud": "Work Acme, 62% left"
+      },
+      {
+        "id": "01MB7PZCP4K48AX857ANA442AE",
+        "name": "Work Acme",
+        "agent": "Acme",
+        "harness": "acme",
+        "icon": "agent-acme",
+        "account": "Subscription",
+        "group": null,
+        "env": [],
+        "needs": null,
+        "says": "62% left",
+        "is_low": false,
+        "needs_you": false,
+        "lacks_a_model": false,
+        "key": null,
+        "provider": null,
+        "same": [
+          "01MB7PZCP4K48AX857ANA442AE"
+        ],
+        "sign_in_button": null,
+        "sign_in_on": null,
+        "sign_in_method": "key",
+        "is_oauth_provider": false,
+        "can_sign_in_again": false,
+        "devices": [],
+        "devices_say": "None",
+        "remove_summary": "Its threads stay.",
+        "limits": null,
+        "agent_update": {
+          "name": "Acme Code",
+          "title": "2.2.0 is available",
+          "checked": "Checked 3m ago",
+          "action": null,
+          "behind": [
+            {
+              "device": "01MB7GXXKJNHCTDAEGTVSGYPSS",
+              "name": "studio",
+              "version": "2.1.1",
+              "words": "Couldn't update",
+              "went_wrong": true
+            }
+          ]
+        },
+        "has_update": false,
+        "aloud": "Work Acme, 62% left"
+      },
+      {
+        "id": "01MB7PZCP4K48AX857ANA442AE",
+        "name": "Work Acme",
+        "agent": "Acme",
+        "harness": "acme",
+        "icon": "agent-acme",
+        "account": "Subscription",
+        "group": null,
+        "env": [],
+        "needs": null,
+        "says": "62% left",
+        "is_low": false,
+        "needs_you": false,
+        "lacks_a_model": false,
+        "key": null,
+        "provider": null,
+        "same": [
+          "01MB7PZCP4K48AX857ANA442AE"
+        ],
+        "sign_in_button": null,
+        "sign_in_on": null,
+        "sign_in_method": "cloud",
+        "is_oauth_provider": false,
+        "can_sign_in_again": false,
+        "devices": [],
+        "devices_say": "None",
+        "remove_summary": "Its threads stay.",
+        "limits": null,
+        "agent_update": {
+          "name": "Acme Code",
+          "title": "2.2.0 is available",
+          "checked": "Checked 3m ago",
+          "action": null,
+          "behind": [
+            {
+              "device": "01MB7GXXKJNHCTDAEGTVSGYPSS",
+              "name": "studio",
+              "version": "2.1.1",
+              "words": "Couldn't update",
+              "went_wrong": true
+            }
+          ]
+        },
+        "has_update": false,
+        "aloud": "Work Acme, 62% left"
+      },
+      {
+        "id": "01MB7PZCP4K48AX857ANA442AE",
+        "name": "Work Acme",
+        "agent": "Acme",
+        "harness": "acme",
+        "icon": "agent-acme",
+        "account": "Subscription",
+        "group": null,
+        "env": [],
+        "needs": null,
+        "says": "62% left",
+        "is_low": false,
+        "needs_you": false,
+        "lacks_a_model": false,
+        "key": null,
+        "provider": null,
+        "same": [
+          "01MB7PZCP4K48AX857ANA442AE"
+        ],
+        "sign_in_button": null,
+        "sign_in_on": null,
+        "sign_in_method": "provider",
+        "is_oauth_provider": false,
+        "can_sign_in_again": false,
+        "devices": [],
+        "devices_say": "None",
+        "remove_summary": "Its threads stay.",
+        "limits": null,
+        "agent_update": {
+          "name": "Acme Code",
+          "title": "2.2.0 is available",
+          "checked": "Checked 3m ago",
+          "action": null,
+          "behind": [
+            {
+              "device": "01MB7GXXKJNHCTDAEGTVSGYPSS",
+              "name": "studio",
+              "version": "2.1.1",
+              "words": "Couldn't update",
+              "went_wrong": true
+            }
+          ]
+        },
+        "has_update": false,
+        "aloud": "Work Acme, 62% left"
+      },
+      {
+        "id": "01MB7PZCP4K48AX857ANA442AE",
+        "name": "Work Acme",
+        "agent": "Acme",
+        "harness": "acme",
+        "icon": "agent-acme",
+        "account": "Subscription",
+        "group": null,
+        "env": [],
+        "needs": null,
+        "says": "62% left",
+        "is_low": false,
+        "needs_you": false,
+        "lacks_a_model": false,
+        "key": null,
+        "provider": null,
+        "same": [
+          "01MB7PZCP4K48AX857ANA442AE"
+        ],
+        "sign_in_button": null,
+        "sign_in_on": null,
+        "sign_in_method": "provider_oauth",
+        "is_oauth_provider": false,
+        "can_sign_in_again": false,
+        "devices": [],
+        "devices_say": "None",
+        "remove_summary": "Its threads stay.",
+        "limits": null,
+        "agent_update": {
+          "name": "Acme Code",
+          "title": "2.2.0 is available",
+          "checked": "Checked 3m ago",
+          "action": null,
+          "behind": [
+            {
+              "device": "01MB7GXXKJNHCTDAEGTVSGYPSS",
+              "name": "studio",
+              "version": "2.1.1",
+              "words": "Couldn't update",
+              "went_wrong": true
+            }
+          ]
+        },
+        "has_update": false,
+        "aloud": "Work Acme, 62% left"
+      }
+    ],
+    "agent_choices": [
+      {
+        "harness": "acme",
+        "name": "Acme Code",
+        "icon": "agent-acme",
+        "site_name": null
+      },
+      {
+        "harness": "acme",
+        "name": "Acme Code",
+        "icon": "agent-acme",
+        "site_name": "acme.test"
+      }
+    ],
+    "billing_options": {
+      "plans": [
+        {
+          "harness": "acme",
+          "icon": "agent-acme",
+          "method": "subscription",
+          "name": "Acme",
+          "detail": "Pro or Max"
+        }
+      ],
+      "oauth_providers": [
+        {
+          "id": "openrouter",
+          "name": "OpenRouter",
+          "icon": "openrouter",
+          "needs_a_name": true,
+          "allows_key": true,
+          "says": "Acme Code",
+          "agents": [
+            {
+              "harness": "acme",
+              "name": "Acme Code",
+              "icon": "agent-acme"
+            }
+          ]
+        }
+      ],
+      "key_names": "Anthropic and OpenAI",
+      "keys": [
+        {
+          "id": "anthropic",
+          "harness": null,
+          "name": "Anthropic",
+          "title": "Add an Anthropic key",
+          "icon": "agent-acme",
+          "starts": "sk-ant-",
+          "needs_a_name": true,
+          "says": "Acme Code",
+          "agents": [
+            {
+              "harness": "acme",
+              "name": "Acme Code",
+              "icon": "agent-acme"
+            }
+          ]
+        },
+        {
+          "id": "anthropic",
+          "harness": "acme",
+          "name": "Anthropic",
+          "title": "Add an Anthropic key",
+          "icon": "agent-acme",
+          "starts": "sk-ant-",
+          "needs_a_name": false,
+          "says": "Acme Code",
+          "agents": [
+            {
+              "harness": "acme",
+              "name": "Acme Code",
+              "icon": "agent-acme"
+            }
+          ]
+        }
+      ]
+    },
+    "connectors": [
+      {
+        "id": "linear",
+        "name": "Linear",
+        "icon": "plug",
+        "host": null,
+        "address": "npx linear",
+        "is_on_the_device": false,
+        "subtitle": "On your computers",
+        "only_for": null,
+        "used_in": null,
+        "mark": null,
+        "needs_you": false,
+        "account": {
+          "owner": "linear",
+          "words": "Signed in as ada@acme.dev",
+          "about": "",
+          "needs_you": false,
+          "main": null,
+          "more": [],
+          "doing": null,
+          "is_checking": false,
+          "desktop_note": null,
+          "in_browser": false
+        },
+        "problems": [],
+        "skills": null,
+        "aloud": "Linear"
+      },
+      {
+        "id": "linear",
+        "name": "Linear",
+        "icon": "plug",
+        "host": "linear.app",
+        "address": "npx linear",
+        "is_on_the_device": true,
+        "subtitle": "On your computers",
+        "only_for": "Work",
+        "used_in": "calc",
+        "mark": "needs_you",
+        "needs_you": true,
+        "account": {
+          "owner": "linear",
+          "words": "Signed in as ada@acme.dev",
+          "about": "Finish in your browser",
+          "needs_you": true,
+          "main": {
+            "label": "Do it",
+            "action": {
+              "type": "sign_in"
+            }
+          },
+          "more": [
+            {
+              "label": "Do it",
+              "action": {
+                "type": "sign_in"
+              }
+            },
+            {
+              "label": "Do it",
+              "action": {
+                "type": "switch_account"
+              }
+            },
+            {
+              "label": "Do it",
+              "action": {
+                "type": "sign_out"
+              }
+            },
+            {
+              "label": "Do it",
+              "action": {
+                "type": "check"
+              }
+            },
+            {
+              "label": "Do it",
+              "action": {
+                "type": "add_key"
+              }
+            },
+            {
+              "label": "Do it",
+              "action": {
+                "type": "set_key",
+                "name": "X-API-Key"
+              }
+            }
+          ],
+          "doing": "Signing out",
+          "is_checking": true,
+          "desktop_note": "Sign in from the desktop app.",
+          "in_browser": true
+        },
+        "problems": [
+          "It timed out"
+        ],
+        "skills": {
+          "id": "linear",
+          "how_many": "2 of 3",
+          "needs_you": true
+        },
+        "aloud": "Linear"
+      }
+    ],
+    "extensions": [
+      {
+        "id": "sentry",
+        "name": "Sentry",
+        "icon": "puzzle",
+        "kind": "Service",
+        "is_experimental": false,
+        "host": null,
+        "subtitle": "Service",
+        "used_in": null,
+        "mark": null,
+        "needs_you": false,
+        "account": null,
+        "setup_note": null,
+        "problems": [],
+        "profiles": [],
+        "pages": [],
+        "skills": null,
+        "aloud": "Sentry, Service"
+      },
+      {
+        "id": "sentry",
+        "name": "Sentry",
+        "icon": "puzzle",
+        "kind": "Service",
+        "is_experimental": true,
+        "host": "sentry.io",
+        "subtitle": "Service",
+        "used_in": "calc",
+        "mark": "failed",
+        "needs_you": true,
+        "account": {
+          "owner": "linear",
+          "words": "Signed in as ada@acme.dev",
+          "about": "Finish in your browser",
+          "needs_you": true,
+          "main": {
+            "label": "Do it",
+            "action": {
+              "type": "sign_in"
+            }
+          },
+          "more": [
+            {
+              "label": "Do it",
+              "action": {
+                "type": "sign_in"
+              }
+            },
+            {
+              "label": "Do it",
+              "action": {
+                "type": "switch_account"
+              }
+            },
+            {
+              "label": "Do it",
+              "action": {
+                "type": "sign_out"
+              }
+            },
+            {
+              "label": "Do it",
+              "action": {
+                "type": "check"
+              }
+            },
+            {
+              "label": "Do it",
+              "action": {
+                "type": "add_key"
+              }
+            },
+            {
+              "label": "Do it",
+              "action": {
+                "type": "set_key",
+                "name": "X-API-Key"
+              }
+            }
+          ],
+          "doing": "Signing out",
+          "is_checking": true,
+          "desktop_note": "Sign in from the desktop app.",
+          "in_browser": true
+        },
+        "setup_note": "Set up this extension in the desktop app.",
+        "problems": [
+          "It timed out"
+        ],
+        "profiles": [
+          {
+            "id": "01MB7PZCP4K48AX857ANA442AE",
+            "name": "Work"
+          }
+        ],
+        "pages": [
+          {
+            "extension_id": "sentry",
+            "page": null,
+            "name": "Issues",
+            "icon": "bug"
+          },
+          {
+            "extension_id": "sentry",
+            "page": "issues",
+            "name": "Issues",
+            "icon": "bug"
+          }
+        ],
+        "skills": {
+          "id": "linear",
+          "how_many": "2 of 3",
+          "needs_you": true
+        },
+        "aloud": "Sentry, Service"
+      }
+    ],
+    "skill_sources": [
+      {
+        "id": "acme/tools",
+        "name": "acme/tools",
+        "icon": "github",
+        "only_for": null,
+        "detail": "deploy",
+        "is_loud": false,
+        "how_many": "None",
+        "on_count": 0,
+        "needs_you": false,
+        "is_reading": false,
+        "trouble": null,
+        "checked": null,
+        "has_more": false,
+        "takes_all": false,
+        "search": false,
+        "owner": null,
+        "skills": [],
+        "aloud": "acme/tools"
+      },
+      {
+        "id": "acme/tools",
+        "name": "acme/tools",
+        "icon": "github",
+        "only_for": "Work",
+        "detail": "deploy",
+        "is_loud": true,
+        "how_many": "None",
+        "on_count": 1,
+        "needs_you": true,
+        "is_reading": true,
+        "trouble": "It timed out.",
+        "checked": "Checked 3m ago",
+        "has_more": true,
+        "takes_all": true,
+        "search": true,
+        "owner": {
+          "kind": "connector",
+          "id": "linear",
+          "label": "Open it"
+        },
+        "skills": [
+          {
+            "id": "deploy",
+            "name": "deploy",
+            "about": "Ship it",
+            "says": null,
+            "sum": null,
+            "is_on": false,
+            "is_downloading": false,
+            "needs_review": false,
+            "can_toggle": false,
+            "cant_use": false,
+            "review": null
+          },
+          {
+            "id": "deploy",
+            "name": "deploy",
+            "about": "Ship it",
+            "says": "Changed",
+            "sum": "sum",
+            "is_on": true,
+            "is_downloading": true,
+            "needs_review": true,
+            "can_toggle": true,
+            "cant_use": true,
+            "review": {
+              "from": "acme/tools",
+              "id": "deploy",
+              "name": "deploy",
+              "source": "acme/tools",
+              "has_changed": true,
+              "is_on": true,
+              "takes_all": true
+            }
+          }
+        ],
+        "aloud": "acme/tools"
+      },
+      {
+        "id": "acme/tools",
+        "name": "acme/tools",
+        "icon": "github",
+        "only_for": "Work",
+        "detail": "deploy",
+        "is_loud": true,
+        "how_many": "None",
+        "on_count": 1,
+        "needs_you": true,
+        "is_reading": true,
+        "trouble": "It timed out.",
+        "checked": "Checked 3m ago",
+        "has_more": true,
+        "takes_all": true,
+        "search": true,
+        "owner": {
+          "kind": "extension",
+          "id": "linear",
+          "label": "Open it"
+        },
+        "skills": [
+          {
+            "id": "deploy",
+            "name": "deploy",
+            "about": "Ship it",
+            "says": null,
+            "sum": null,
+            "is_on": false,
+            "is_downloading": false,
+            "needs_review": false,
+            "can_toggle": false,
+            "cant_use": false,
+            "review": null
+          },
+          {
+            "id": "deploy",
+            "name": "deploy",
+            "about": "Ship it",
+            "says": "Changed",
+            "sum": "sum",
+            "is_on": true,
+            "is_downloading": true,
+            "needs_review": true,
+            "can_toggle": true,
+            "cant_use": true,
+            "review": {
+              "from": "acme/tools",
+              "id": "deploy",
+              "name": "deploy",
+              "source": "acme/tools",
+              "has_changed": true,
+              "is_on": true,
+              "takes_all": true
+            }
+          }
+        ],
+        "aloud": "acme/tools"
+      }
+    ],
+    "settings": {
+      "notify_finished": true,
+      "devices_needs_you": true,
+      "profiles_needs_you": true,
+      "connectors_needs_you": true,
+      "skills_needs_you": true,
+      "skills_say": "2 of 3",
+      "extensions_needs_you": true,
+      "search_devices": true,
+      "search_profiles": true,
+      "search_connectors": true,
+      "search_skills": true,
+      "search_extensions": true
+    },
+    "words": [
+      {
+        "word": "Cramer",
+        "heard_as": [
+          "Kramer"
+        ]
+      }
+    ],
+    "sign_ins": [
+      "profile"
+    ],
+    "todos": [
+      {
+        "key": "joined",
+        "words": "studio joined",
+        "icon": "monitor",
+        "is_warning": false,
+        "sign_in": null,
+        "in_browser": false,
+        "can_wait": false,
+        "actions": [],
+        "open_devices": false,
+        "proof": []
+      },
+      {
+        "key": "joined",
+        "words": "studio joined",
+        "icon": "monitor",
+        "is_warning": true,
+        "sign_in": "profile",
+        "in_browser": true,
+        "can_wait": true,
+        "actions": [
+          {
+            "label": "Do it",
+            "device": "01MB7GXXKJNHCTDAEGTVSGYPSS",
+            "command": {
+              "type": "settle",
+              "question": "copied_key"
+            }
+          },
+          {
+            "label": "Do it",
+            "device": "01MB7GXXKJNHCTDAEGTVSGYPSS",
+            "command": {
+              "type": "suspend"
+            }
+          },
+          {
+            "label": "Do it",
+            "device": "01MB7GXXKJNHCTDAEGTVSGYPSS",
+            "command": {
+              "type": "resume"
+            }
+          },
+          {
+            "label": "Do it",
+            "device": "01MB7GXXKJNHCTDAEGTVSGYPSS",
+            "command": {
+              "type": "remove"
+            }
+          }
+        ],
+        "open_devices": true,
+        "proof": [
+          {
+            "name": "run.sh",
+            "word": "Changed",
+            "text": [
+              {
+                "mark": "added",
+                "text": "echo"
+              },
+              {
+                "mark": "removed",
+                "text": "echo"
+              },
+              {
+                "mark": "same",
+                "text": "echo"
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "news": "needs_you",
+    "unread": [
+      {
+        "id": "1",
+        "thread": null,
+        "title": "Port the parser",
+        "version": null,
+        "logo": null,
+        "within": null,
+        "words": null,
+        "detail": "",
+        "icon": "circle-check",
+        "tone": null,
+        "age": "3m",
+        "state": "quiet",
+        "can_read": false,
+        "can_put_back": false,
+        "can_restore": false,
+        "is_unread": false,
+        "takes_a_click": false,
+        "security": null,
+        "aloud": "Port the parser"
+      },
+      {
+        "id": "1",
+        "thread": "01MB7PZCP4K48AX857ANA442AE",
+        "title": "Port the parser",
+        "version": "2.2.0",
+        "logo": "agent-acme",
+        "within": "calc",
+        "words": "Done",
+        "detail": "",
+        "icon": "circle-check",
+        "tone": "merged",
+        "age": "3m",
+        "state": "unread",
+        "can_read": true,
+        "can_put_back": true,
+        "can_restore": true,
+        "is_unread": true,
+        "takes_a_click": true,
+        "security": {
+          "summary": "studio",
+          "thread": "01MB7PZCP4K48AX857ANA442AE",
+          "proof": [
+            {
+              "name": "run.sh",
+              "word": "Changed",
+              "text": [
+                {
+                  "mark": "added",
+                  "text": "echo"
+                },
+                {
+                  "mark": "removed",
+                  "text": "echo"
+                },
+                {
+                  "mark": "same",
+                  "text": "echo"
+                }
+              ]
+            }
+          ],
+          "has_more": true
+        },
+        "aloud": "Port the parser"
+      },
+      {
+        "id": "1",
+        "thread": null,
+        "title": "Port the parser",
+        "version": null,
+        "logo": null,
+        "within": null,
+        "words": null,
+        "detail": "",
+        "icon": "circle-check",
+        "tone": null,
+        "age": "3m",
+        "state": "quiet",
+        "can_read": false,
+        "can_put_back": false,
+        "can_restore": false,
+        "is_unread": false,
+        "takes_a_click": false,
+        "security": {
+          "summary": null,
+          "thread": null,
+          "proof": [],
+          "has_more": false
+        },
+        "aloud": "Port the parser"
+      }
+    ],
+    "history": {
+      "is_security": false,
+      "days": [
+        {
+          "name": "Today",
+          "lines": [
+            {
+              "id": "1",
+              "thread": null,
+              "title": "Port the parser",
+              "version": null,
+              "logo": null,
+              "within": null,
+              "words": null,
+              "detail": "",
+              "icon": "circle-check",
+              "tone": null,
+              "age": "3m",
+              "state": "quiet",
+              "can_read": false,
+              "can_put_back": false,
+              "can_restore": false,
+              "is_unread": false,
+              "takes_a_click": false,
+              "security": null,
+              "aloud": "Port the parser"
+            },
+            {
+              "id": "1",
+              "thread": "01MB7PZCP4K48AX857ANA442AE",
+              "title": "Port the parser",
+              "version": "2.2.0",
+              "logo": "agent-acme",
+              "within": "calc",
+              "words": "Done",
+              "detail": "",
+              "icon": "circle-check",
+              "tone": "merged",
+              "age": "3m",
+              "state": "unread",
+              "can_read": true,
+              "can_put_back": true,
+              "can_restore": true,
+              "is_unread": true,
+              "takes_a_click": true,
+              "security": {
+                "summary": "studio",
+                "thread": "01MB7PZCP4K48AX857ANA442AE",
+                "proof": [
+                  {
+                    "name": "run.sh",
+                    "word": "Changed",
+                    "text": [
+                      {
+                        "mark": "added",
+                        "text": "echo"
+                      },
+                      {
+                        "mark": "removed",
+                        "text": "echo"
+                      },
+                      {
+                        "mark": "same",
+                        "text": "echo"
+                      }
+                    ]
+                  }
+                ],
+                "has_more": true
+              },
+              "aloud": "Port the parser"
+            },
+            {
+              "id": "1",
+              "thread": null,
+              "title": "Port the parser",
+              "version": null,
+              "logo": null,
+              "within": null,
+              "words": null,
+              "detail": "",
+              "icon": "circle-check",
+              "tone": null,
+              "age": "3m",
+              "state": "quiet",
+              "can_read": false,
+              "can_put_back": false,
+              "can_restore": false,
+              "is_unread": false,
+              "takes_a_click": false,
+              "security": {
+                "summary": null,
+                "thread": null,
+                "proof": [],
+                "has_more": false
+              },
+              "aloud": "Port the parser"
+            }
+          ]
+        }
+      ],
+      "complete": true,
+      "can_clear": true,
+      "ends_with": "Nothing older."
+    },
+    "updates": [
+      {
+        "key": "app",
+        "logo": "monitor",
+        "name": "studio",
+        "version": null,
+        "status": "Updating",
+        "aloud": "studio, Updating",
+        "stage": "waiting",
+        "share": null
+      },
+      {
+        "key": "app",
+        "logo": "monitor",
+        "name": "studio",
+        "version": "0.5.0",
+        "status": "Updating",
+        "aloud": "studio, Updating",
+        "stage": "going",
+        "share": 0.25
+      },
+      {
+        "key": "app",
+        "logo": "monitor",
+        "name": "studio",
+        "version": null,
+        "status": "Updating",
+        "aloud": "studio, Updating",
+        "stage": "done",
+        "share": null
+      }
+    ],
+    "updating": "turning",
+    "automation_findings": [
+      {
+        "id": "01MB7PZCP4K48AX857ANA442AE",
+        "automation_name": "Nightly audit",
+        "owner_name": "calc",
+        "thread": null,
+        "is_error": false,
+        "summary": "One is out of date.",
+        "age": "1h",
+        "can_dismiss": false,
+        "aloud": "Nightly audit, calc"
+      },
+      {
+        "id": "01MB7PZCP4K48AX857ANA442AE",
+        "automation_name": "Nightly audit",
+        "owner_name": "calc",
+        "thread": "01MB7PZCP4K48AX857ANA442AE",
+        "is_error": true,
+        "summary": "One is out of date.",
+        "age": "1h",
+        "can_dismiss": true,
+        "aloud": "Nightly audit, calc"
+      }
     ]
+  },
+  {
+    "synced": false,
+    "greeting": "What's next?",
+    "illustration": "night",
+    "all_quiet": "All quiet.",
+    "workers": 0,
+    "conversation_view": "summary",
+    "manages": false,
+    "can_operate": false,
+    "can_admin": false,
+    "can_create_space": false,
+    "new_needs_project": false,
+    "push_relay": false,
+    "pages": [],
+    "page_groups": [],
+    "unpinned_pages_unread": null,
+    "pinned_artifacts": [],
+    "sections": [],
+    "waiting": [],
+    "last": null,
+    "threads": {},
+    "projects": [],
+    "devices": {
+      "devices": [],
+      "says": "",
+      "is_old": false
+    },
+    "artifact_glyphs": [],
+    "groups": [],
+    "profiles": [],
+    "agent_choices": [],
+    "billing_options": {
+      "plans": [],
+      "oauth_providers": [],
+      "key_names": null,
+      "keys": []
+    },
+    "connectors": [],
+    "extensions": [],
+    "skill_sources": [],
+    "settings": {
+      "notify_finished": false,
+      "devices_needs_you": false,
+      "profiles_needs_you": false,
+      "connectors_needs_you": false,
+      "skills_needs_you": false,
+      "skills_say": "2 of 3",
+      "extensions_needs_you": false,
+      "search_devices": false,
+      "search_profiles": false,
+      "search_connectors": false,
+      "search_skills": false,
+      "search_extensions": false
+    },
+    "words": [],
+    "sign_ins": [],
+    "todos": [],
+    "news": null,
+    "unread": [],
+    "history": null,
+    "updates": [],
+    "updating": "waiting",
+    "automation_findings": []
   }
 ]

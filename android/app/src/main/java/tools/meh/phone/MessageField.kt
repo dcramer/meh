@@ -232,7 +232,7 @@ fun withMentionNames(words: String): AnnotatedString {
 private const val BEHIND_THE_KEYBOARD =
     LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_ALT_FOCUSABLE_IM
 
-private class Reviewing(val skill: JSONObject, val words: String, val at: JSONObject, val written: String)
+private class Reviewing(val skill: ReviewableSkill, val words: String, val at: JSONObject, val written: String)
 
 @Composable
 fun MessageField(
@@ -320,7 +320,7 @@ fun MessageField(
     fun pick(choice: JSONObject) {
         val at = menu ?: return
         menu = null
-        val skill = choice.obj("review")
+        val skill = choice.typedOrNull<ReviewableSkill>("review")
         if (skill == null) type(value.replaceBytes(at, choice.str("written")))
         else reviewing = Reviewing(skill, words, at, choice.str("written"))
     }
@@ -443,7 +443,7 @@ private fun SkillList(
                         skill.str("about"), Modifier.weight(1f), color = if (at == chosen) look.quiet else look.faint,
                         style = Type.note, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
-                    if (hasMarks) Mark(skill.obj("review"))
+                    if (hasMarks) Mark(remember(skill) { skill.typedOrNull<ReviewableSkill>("review") })
                 }
             }
         }
@@ -467,14 +467,14 @@ private fun UsageRow(usage: JSONObject) {
 }
 
 @Composable
-private fun Mark(review: JSONObject?) {
-    val says = when (review?.bool("has_changed")) {
+private fun Mark(review: ReviewableSkill?) {
+    val says = when (review?.hasChanged) {
         true -> "Off, needs approval"
         false -> "Not turned on yet"
         null -> ""
     }
     Box(Modifier.size(14.dp).semantics { if (says.isNotEmpty()) contentDescription = says }, Alignment.Center) {
-        when (review?.bool("has_changed")) {
+        when (review?.hasChanged) {
             true -> Dot(LocalLook.current.needsYou)
             false -> Icon("plus", 14.dp)
             null -> Unit

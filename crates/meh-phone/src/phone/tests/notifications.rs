@@ -54,7 +54,7 @@ fn a_security_entry_opens_and_is_read_with_one_tap() {
     let view = viewed(&mut bench);
     let line = &view["unread"][0];
     assert_eq!(
-        (&line["icon"], &line["in_short"]),
+        (&line["icon"], &line["security"]["summary"]),
         (&json!("file-diff"), &json!("Restored"))
     );
     assert_eq!(line["takes_a_click"], true);

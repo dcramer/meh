@@ -18,28 +18,44 @@ use meh_link::{
     placement,
     shared::{Profile, State},
 };
+use meh_phone_api::{
+    AgentChoice, AgentUpdateAction, AgentUpdateBehind, AgentUpdateInfo, BillingOptions, KeyChoice,
+    OAuthProviderChoice, PlanChoice, ProfileDevice, ProfileEnvVar, ProfileInfo, ProfileLimits,
+    ProviderAgent, SignInMethod,
+};
 use meh_proto::{
     id::{DeviceId, ProfileId},
     profile::{Account, Harness},
 };
-use serde::Serialize;
 use serde_json::{Value, json};
 
-const PROVIDER: &str = "provider";
-const PROVIDER_OAUTH: &str = "provider_oauth";
 const MOST_KEYS_NAMED: usize = 3;
-pub fn list(index: &Index) -> Vec<Value> {
-    let mut all: Vec<_> = provider_keys::listed(&index.state)
-        .into_iter()
-        .enumerate()
-        .map(|(order, (id, profile))| {
-            let value = profile_view(index, id, profile);
-            let needs_you = value["needs_you"] == true;
-            (!needs_you, order, value)
-        })
+
+pub fn list(index: &Index) -> Vec<ProfileInfo> {
+    let all = provider_keys::listed(&index.state).into_iter();
+    let mut all: Vec<_> = all
+        .map(|(id, profile)| profile_info(index, id, profile))
         .collect();
-    all.sort_by_key(|(not_needs_you, order, _)| (*not_needs_you, *order));
-    all.into_iter().map(|(.., value)| value).collect()
+    all.sort_by_key(|its| !its.needs_you);
+    all
+}
+
+pub fn read_only(profile: ProfileInfo) -> ProfileInfo {
+    let devices = profile.devices.into_iter().map(|device| ProfileDevice {
+        can_sign_in: false,
+        ..device
+    });
+    let agent_update = profile.agent_update.map(|update| AgentUpdateInfo {
+        action: None,
+        ..update
+    });
+    ProfileInfo {
+        sign_in_button: None,
+        can_sign_in_again: false,
+        devices: devices.collect(),
+        agent_update,
+        ..profile
+    }
 }
 
 pub fn listed_as(state: &State, id: ProfileId) -> ProfileId {
@@ -54,75 +70,86 @@ pub fn or_a_new_one(profile: Option<ProfileId>) -> ProfileId {
     profile.unwrap_or_else(|| ProfileId::made_at(meh_client::now_ms()))
 }
 
-pub fn agent_choices(state: &State) -> Vec<Value> {
-    let agents = state.agents_on().map(|harness| {
-        json!({
-            "harness": harness.slug(),
-            "name": harness.name(),
-            "icon": agent_icon(harness),
-            "site_name": state.ways(harness).site.map(|site| site.name),
-        })
+pub fn agent_choices(state: &State) -> Vec<AgentChoice> {
+    let agents = state.agents_on().map(|harness| AgentChoice {
+        harness: harness.slug().to_owned(),
+        name: harness.name().to_owned(),
+        icon: agent_icon(harness),
+        site_name: state.ways(harness).site.map(|site| site.name),
     });
     agents.collect()
 }
 
-pub fn ways_to_pay(state: &State) -> Value {
+pub fn billing_options(state: &State) -> BillingOptions {
     let agents: Vec<_> = state.agents_on().collect();
     let plans = billing_options::plans(state, &agents)
         .into_iter()
-        .map(|(harness, by, way)| {
-            json!({
-                "harness": harness.slug(),
-                "icon": agent_icon(harness),
-                "by": by.name(),
-                "name": way.name,
-                "detail": way.detail,
-            })
+        .map(|(harness, kind, way)| PlanChoice {
+            harness: harness.slug().to_owned(),
+            icon: agent_icon(harness),
+            method: sign_in_method(kind),
+            name: way.name,
+            detail: way.detail,
         });
     let oauth_providers = billing_options::oauth_providers(state);
+    let oauth_providers = oauth_providers
+        .iter()
+        .map(|its| oauth_provider_choice(state, its));
     let keys = billing_options::keys(state, &agents);
-    json!({
-        "plans": plans.collect::<Vec<_>>(),
-        "oauth_providers": oauth_providers.iter().map(|its| oauth_provider_choice(state, its)).collect::<Vec<_>>(),
-        "whose_keys": (!keys.is_empty()).then(|| billing_options::whose_keys(&keys, MOST_KEYS_NAMED)),
-        "keys": keys.iter().map(|from| key_from(state, from)).collect::<Vec<_>>(),
-    })
+    BillingOptions {
+        plans: plans.collect(),
+        oauth_providers: oauth_providers.collect(),
+        key_names: (!keys.is_empty()).then(|| billing_options::whose_keys(&keys, MOST_KEYS_NAMED)),
+        keys: keys.iter().map(|from| key_choice(state, from)).collect(),
+    }
 }
 
-fn oauth_provider_choice(state: &State, its: &provider_keys::Provider) -> Value {
-    let agents = its.agents.iter().map(
-        |agent| json!({"harness": agent.slug(), "name": agent.name(), "icon": agent_icon(*agent)}),
-    );
-    json!({
-        "id": its.id,
-        "name": its.name,
-        "icon": provider_icon(state, &its.id),
-        "needs_a_name": its.has_one_already,
-        "allows_key": its.allows_key,
-        "says": billing_options::names(&its.agents),
-        "agents": agents.collect::<Vec<_>>(),
-    })
+fn sign_in_method(kind: BillingKind) -> SignInMethod {
+    match kind {
+        BillingKind::Subscription => SignInMethod::Subscription,
+        BillingKind::Plan => SignInMethod::Plan,
+        BillingKind::Key => SignInMethod::Key,
+        BillingKind::AgentPlatform => SignInMethod::Cloud,
+    }
 }
 
-fn key_from(state: &State, from: &KeyFrom) -> Value {
+fn provider_agents(agents: &[Harness]) -> Vec<ProviderAgent> {
+    let agents = agents.iter().map(|agent| ProviderAgent {
+        harness: agent.slug().to_owned(),
+        name: agent.name().to_owned(),
+        icon: agent_icon(*agent),
+    });
+    agents.collect()
+}
+
+fn oauth_provider_choice(state: &State, its: &provider_keys::Provider) -> OAuthProviderChoice {
+    OAuthProviderChoice {
+        id: its.id.clone(),
+        name: its.name.clone(),
+        icon: provider_icon(state, &its.id),
+        needs_a_name: its.has_one_already,
+        allows_key: its.allows_key,
+        says: billing_options::names(&its.agents),
+        agents: provider_agents(&its.agents),
+    }
+}
+
+fn key_choice(state: &State, from: &KeyFrom) -> KeyChoice {
     let (harness, starts, icon, needs_a_name) = match from {
         KeyFrom::Maker(agent, key) => (Some(agent.slug()), &*key.starts, agent_icon(*agent), false),
         KeyFrom::Provider(its) => (None, "", provider_icon(state, &its.id), its.has_one_already),
     };
-    let agents = from.agents().iter().map(
-        |agent| json!({"harness": agent.slug(), "name": agent.name(), "icon": agent_icon(*agent)}),
-    );
-    json!({
-        "id": from.id(),
-        "harness": harness,
-        "name": from.name(),
-        "title": from.title(),
-        "icon": icon,
-        "starts": starts,
-        "needs_a_name": needs_a_name,
-        "says": billing_options::names(from.agents()),
-        "agents": agents.collect::<Vec<_>>(),
-    })
+    KeyChoice {
+        id: from.id().to_owned(),
+        harness: harness.map(str::to_owned),
+        name: from.name().to_owned(),
+        title: from.title(),
+        icon,
+        starts: starts.to_owned(),
+        needs_a_name,
+        says: billing_options::names(from.agents()),
+        agents: provider_agents(from.agents()),
+    }
 }
 
 pub fn found_accounts(
@@ -145,7 +172,7 @@ pub fn found_accounts(
         .collect()
 }
 
-fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
+fn profile_info(index: &Index, id: ProfileId, profile: &Profile) -> ProfileInfo {
     let now = meh_client::now_ms();
     let state = &index.state;
     let key = profile.account.provider_key();
@@ -178,7 +205,7 @@ fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
         None => agent_icon(profile.harness),
     };
     let is_its_agents = key.is_none();
-    let agent_update = is_its_agents.then(|| agent_update_view(index, profile.harness, now));
+    let agent_update = is_its_agents.then(|| agent_update_info(index, profile.harness, now));
     let update_mark = is_its_agents
         .then(|| agents::mark(index, profile.harness, now))
         .flatten();
@@ -199,44 +226,43 @@ fn profile_view(index: &Index, id: ProfileId, profile: &Profile) -> Value {
     let env: Vec<_> = state
         .profile_env(id)
         .into_iter()
-        .map(|(name, value)| json!({"name": name, "value": value}))
+        .map(|(name, value)| ProfileEnvVar { name, value })
         .collect();
-    json!({
-        "id": id,
-        "name": profile.name,
-        "agent": profile.harness.short_name(),
-        "harness": profile.harness.slug(),
-        "icon": icon,
-        "key": key,
-        "provider": profile.account.provider(),
-        "same": state.with_the_same_key(id),
-        "account": account,
-        "group": profile.group,
-        "env": env,
-        "needs": needs,
-        "says": says,
-        "is_low": left.is_low && needs.is_none(),
-        "needs_you": needs_you,
-        "lacks_a_model": lacks_a_model,
-        "sign_in_button": can_sign_in.then(|| sign_ins::button(&profile.account)),
-        "sign_in_on": sign_in_on.map(|device| device.id),
-        "is_shared": profile.account.is_shared(),
-        "is_oauth_provider": profile.account.is_oauth_provider(),
-        "can_sign_in_again": matches!(profile.account, Account::ChatGpt { .. })
-            || profile.account.is_oauth_provider(),
-        "sign_in_method": match key {
-            Some(_) if profile.account.is_oauth_provider() => Some(PROVIDER_OAUTH),
-            Some(_) => Some(PROVIDER),
-            None => method.map(BillingKind::name),
+    ProfileInfo {
+        id,
+        name: profile.name.clone(),
+        agent: profile.harness.short_name().to_owned(),
+        harness: profile.harness.slug().to_owned(),
+        icon,
+        account,
+        group: profile.group.clone(),
+        env,
+        is_low: left.is_low && needs.is_none(),
+        needs,
+        says,
+        needs_you,
+        lacks_a_model,
+        key,
+        provider: profile.account.provider().map(str::to_owned),
+        same: state.with_the_same_key(id).into_iter().collect(),
+        sign_in_button: can_sign_in.then(|| sign_ins::button(&profile.account).to_owned()),
+        sign_in_on: sign_in_on.map(|device| device.id),
+        sign_in_method: match key {
+            Some(_) if profile.account.is_oauth_provider() => Some(SignInMethod::ProviderOauth),
+            Some(_) => Some(SignInMethod::Provider),
+            None => method.map(sign_in_method),
         },
-        "devices": devices,
-        "devices_say": crate::devices::share_of(signed_in, devices.len(), "signed in"),
-        "remove_summary": remove_summary(index, id, profile),
-        "limits": limits_of(index, id, profile, now),
-        "agent_update": agent_update.flatten(),
-        "has_update": has_update,
-        "aloud": aloud,
-    })
+        is_oauth_provider: profile.account.is_oauth_provider(),
+        can_sign_in_again: matches!(profile.account, Account::ChatGpt { .. })
+            || profile.account.is_oauth_provider(),
+        devices_say: crate::devices::share_of(signed_in, devices.len(), "signed in"),
+        devices,
+        remove_summary: remove_summary(index, id, profile),
+        limits: limits_of(index, id, profile, now),
+        agent_update: agent_update.flatten(),
+        has_update,
+        aloud,
+    }
 }
 
 fn profile_aloud(name: &str, group: Option<&str>, says: &str, mark: Option<&str>) -> String {
@@ -248,7 +274,7 @@ fn profile_aloud(name: &str, group: Option<&str>, says: &str, mark: Option<&str>
         .join(", ")
 }
 
-fn limits_of(index: &Index, id: ProfileId, profile: &Profile, now: u64) -> Option<Value> {
+fn limits_of(index: &Index, id: ProfileId, profile: &Profile, now: u64) -> Option<ProfileLimits> {
     if profile.account.provider().is_some() || index.state.pays_per_use(profile) {
         return None;
     }
@@ -258,45 +284,28 @@ fn limits_of(index: &Index, id: ProfileId, profile: &Profile, now: u64) -> Optio
         None => "Shown after the first reply.".to_owned(),
     };
     let note = windows.is_empty().then_some(about);
-    Some(json!({"windows": windows, "note": note}))
+    Some(ProfileLimits { windows, note })
 }
 
-fn agent_update_view(index: &Index, of: Harness, now: u64) -> Option<Value> {
+fn agent_update_info(index: &Index, of: Harness, now: u64) -> Option<AgentUpdateInfo> {
     let standing = agents::standing(index, of, now)?;
-    let act = standing.act.map(|act| match act {
-        Act::Check => "check",
-        Act::Update => "update",
+    let behind = standing.behind.into_iter().map(|its| AgentUpdateBehind {
+        device: its.device,
+        name: its.name,
+        version: its.version,
+        words: its.words,
+        went_wrong: its.went_wrong,
     });
-    let behind: Vec<Value> = standing
-        .behind
-        .into_iter()
-        .map(|its| {
-            json!({
-                "device": its.device,
-                "name": its.name,
-                "version": its.version,
-                "words": its.words,
-                "went_wrong": its.went_wrong,
-            })
-        })
-        .collect();
-    Some(json!({
-        "name": of.name(),
-        "title": standing.title,
-        "checked": standing.checked,
-        "act": act,
-        "behind": behind,
-    }))
-}
-
-#[derive(Serialize)]
-struct ItsDevice {
-    id: DeviceId,
-    name: String,
-    icon: &'static str,
-    signed_in: bool,
-    can_sign_in: bool,
-    detail: String,
+    Some(AgentUpdateInfo {
+        name: of.name().to_owned(),
+        title: standing.title,
+        checked: standing.checked,
+        action: standing.act.map(|act| match act {
+            Act::Check => AgentUpdateAction::Check,
+            Act::Update => AgentUpdateAction::Update,
+        }),
+        behind: behind.collect(),
+    })
 }
 
 pub fn signs_in_where(index: &Index, id: ProfileId) -> Option<DeviceId> {
@@ -311,14 +320,14 @@ pub fn signs_in_where(index: &Index, id: ProfileId) -> Option<DeviceId> {
 
 fn signs_in_on<'a>(
     index: &Index,
-    devices: &'a [ItsDevice],
+    devices: &'a [ProfileDevice],
     account: &Account,
-) -> Option<&'a ItsDevice> {
+) -> Option<&'a ProfileDevice> {
     let isnt_yet = devices.iter().find(|device| device.can_sign_in);
     if isnt_yet.is_some() || !account.is_shared() {
         return isnt_yet;
     }
-    let is_gateway = |device: &&ItsDevice| index.state.devices[&device.id].gateway.is_some();
+    let is_gateway = |device: &&ProfileDevice| index.state.devices[&device.id].gateway.is_some();
     let online = || {
         devices
             .iter()
@@ -332,7 +341,7 @@ fn devices_for(
     id: ProfileId,
     profile: &Profile,
     can_method: bool,
-) -> Vec<ItsDevice> {
+) -> Vec<ProfileDevice> {
     let mut devices: Vec<(DeviceId, &meh_link::shared::Device)> = index
         .state
         .devices
@@ -364,10 +373,10 @@ fn devices_for(
                 Some(why) => format!("Not installed yet: {why}"),
                 None => "Not installed".to_owned(),
             };
-            ItsDevice {
+            ProfileDevice {
                 id: device_id,
                 name: device.name.clone(),
-                icon: device_icon(index, device_id, System::of(index, device_id)),
+                icon: device_icon(index, device_id, System::of(index, device_id)).to_owned(),
                 signed_in,
                 can_sign_in: online && !signed_in && !installing && can_method,
                 detail,
@@ -388,6 +397,10 @@ mod tests {
         api::WorkerInfo, habitat::SandboxAvailability, keys::DeviceKey, shared::Device,
     };
     use meh_proto::{extension::InstalledExtension, quota::Reading};
+
+    fn listed(index: &Index) -> Vec<Value> {
+        list(index).iter().map(|its| json!(its)).collect()
+    }
 
     #[test]
     fn profile_lists_devices_with_sign_in_state() {
@@ -426,7 +439,7 @@ mod tests {
         mac.agents.installed = vec!["antigravity".into()];
         index.workers.insert(laptop, mac);
 
-        let all = list(&index);
+        let all = listed(&index);
         assert_eq!(all.len(), 1);
         let devices = all[0]["devices"].as_array().unwrap();
         assert_eq!(devices.len(), 2);
@@ -444,7 +457,7 @@ mod tests {
         let its = index.state.profiles.get_mut(&profile).unwrap();
         its.harness = Harness::ClaudeCode;
         index.state.habitat = HabitatKind::Sandbox;
-        let there = |index: &Index| list(index)[0]["devices"][1].clone();
+        let there = |index: &Index| listed(index)[0]["devices"][1].clone();
         let lacks = there(&index);
         assert_eq!(lacks["detail"], "Not signed in for sandboxes");
         assert_eq!(lacks["can_sign_in"], true);
@@ -453,7 +466,7 @@ mod tests {
         assert_eq!(there(&index)["detail"], "Signed in");
         index.state.habitat = HabitatKind::Worktree;
 
-        let signs_in_on = |index: &Index| list(index)[0]["sign_in_on"].clone();
+        let signs_in_on = |index: &Index| listed(index)[0]["sign_in_on"].clone();
         index.workers.get_mut(&laptop).unwrap().online = false;
         assert_eq!(signs_in_on(&index), Value::Null, "nobody could");
         let its = index.state.profiles.get_mut(&profile).unwrap();
@@ -480,11 +493,11 @@ mod tests {
             group: None,
         };
         index.state.profiles.insert(id, profile);
-        let limits = |index: &Index| list(index)[0]["limits"].clone();
+        let limits = |index: &Index| listed(index)[0]["limits"].clone();
         let before = json!({"windows": [], "note": "Shown after the first reply."});
         assert_eq!(limits(&index), before);
         let says = |index: &Index| {
-            let its = &list(index)[0];
+            let its = &listed(index)[0];
             [&its["says"], &its["is_low"]].map(Clone::clone)
         };
         assert_eq!(says(&index), [json!("Subscription"), json!(false)]);
@@ -550,14 +563,20 @@ mod tests {
             },
         );
 
-        let all = list(&index);
+        let all = listed(&index);
         assert_eq!(all[0]["has_update"], json!(true));
         assert_eq!(all[0]["needs_you"], json!(true));
         assert_eq!(all[0]["aloud"], json!("Claude, Not signed in"));
+        let to_read = read_only(list(&index).swap_remove(0));
+        assert_eq!(to_read.sign_in_button, None);
+        assert!(!to_read.can_sign_in_again);
+        assert!(to_read.devices.iter().all(|device| !device.can_sign_in));
+        let update = to_read.agent_update.expect("its version");
+        assert_eq!((update.action, update.behind.len()), (None, 1));
         let update = &all[0]["agent_update"];
         assert_eq!(update["name"], "Claude Code");
         assert_eq!(update["title"], "2.2.0 is available");
-        assert_eq!(update["act"], "update");
+        assert_eq!(update["action"], "update");
         let behind = update["behind"].as_array().unwrap();
         assert_eq!(behind.len(), 1);
         assert_eq!(behind[0]["name"], "workstation");
@@ -570,7 +589,7 @@ mod tests {
             .agents
             .profiles
             .insert(profile);
-        let all = list(&index);
+        let all = listed(&index);
         assert_eq!(all[0]["needs_you"], json!(false));
         assert_eq!(
             all[0]["aloud"],
@@ -579,7 +598,7 @@ mod tests {
 
         index.state.profiles.get_mut(&profile).unwrap().group = Some("Work".into());
         assert_eq!(
-            list(&index)[0]["aloud"],
+            listed(&index)[0]["aloud"],
             json!("Claude, Work, Subscription, Claude Code 2.2.0 is available")
         );
 
@@ -593,11 +612,11 @@ mod tests {
             .get_mut(Harness::ClaudeCode.name())
             .unwrap()
             .version = "2.2.0".into();
-        let all = list(&index);
+        let all = listed(&index);
         assert_eq!(all[0]["has_update"], json!(false));
         assert_eq!(all[0]["aloud"], json!("Claude, Subscription"));
         assert_eq!(all[0]["agent_update"]["title"], "2.2.0");
-        assert_eq!(all[0]["agent_update"]["act"], "check");
+        assert_eq!(all[0]["agent_update"]["action"], "check");
         assert_eq!(
             all[0]["agent_update"]["behind"].as_array().unwrap().len(),
             0
@@ -618,7 +637,7 @@ mod tests {
         };
         index.state.add_key(key, vec![(id, profile)]).unwrap();
 
-        let all = list(&index);
+        let all = listed(&index);
         assert_eq!(all[0]["needs_you"], json!(true));
         assert_eq!(
             all[0]["aloud"],
@@ -634,7 +653,7 @@ mod tests {
             ]
             .into(),
         );
-        let with_env = list(&index);
+        let with_env = listed(&index);
         assert_eq!(
             with_env[0]["env"],
             json!([
@@ -649,13 +668,18 @@ mod tests {
         let mut state = State::default();
         let kept = InstalledExtension::without_files(&meh_bundle::package("pi"));
         state.extensions.insert("pi".to_owned(), kept);
-        let agents = agent_choices(&state);
-        let pi = agents.iter().find(|its| its["harness"] == "pi").unwrap();
+        let agents = json!(agent_choices(&state));
+        let pi = agents
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|its| its["harness"] == "pi")
+            .unwrap();
         assert_eq!(
             (&pi["name"], &pi["site_name"]),
             (&json!("Pi"), &Value::Null)
         );
-        let keys = ways_to_pay(&state)["keys"].take();
+        let keys = json!(billing_options(&state))["keys"].take();
         let keys = keys.as_array().unwrap();
         let whose: Vec<_> = keys.iter().map(|key| key["name"].clone()).collect();
         assert_eq!(whose, ["Anthropic", "OpenAI", "Gemini", "Radius"]);

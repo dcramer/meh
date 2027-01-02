@@ -22,23 +22,23 @@ import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
 @Composable
-internal fun LooksAtService(gateway: Gateway, account: JSONObject?) {
-    val owner = account?.str("owner") ?: return
+internal fun LooksAtService(gateway: Gateway, account: ServiceAccount?) {
+    val owner = account?.owner ?: return
     LaunchedEffect(owner) { gateway.lookAtService(owner) }
     DisposableEffect(owner) { onDispose { gateway.lookAtService(null) } }
 }
 
 @Composable
-internal fun ServiceMenu(gateway: Gateway, account: JSONObject?) {
-    val more = account?.rows("more").orEmpty()
+internal fun ServiceMenu(gateway: Gateway, account: ServiceAccount?) {
+    val more = account?.more.orEmpty()
     if (account == null || more.isEmpty()) return
     var open by remember { mutableStateOf(false) }
     Box {
         IconButton("ellipsis", "More") { open = true }
         Menu(open, { open = false }, 224.dp) {
-            for (act in more) MenuChoice(act.str("words")) {
+            for (offer in more) MenuChoice(offer.label) {
                 open = false
-                gateway.act(act, account.str("owner"))
+                gateway.act(offer.action, account.owner)
             }
         }
     }
@@ -71,9 +71,9 @@ internal fun ServiceAccessRow(access: JSONObject) {
 }
 
 @Composable
-internal fun ServiceToolsGroup(gateway: Gateway, account: JSONObject?) {
+internal fun ServiceToolsGroup(gateway: Gateway, account: ServiceAccount?) {
     val look = LocalLook.current
-    val tools = account?.let { gateway.servicePage(it.str("owner")) }?.obj("tools") ?: return
+    val tools = account?.let { gateway.servicePage(it.owner) }?.obj("tools") ?: return
     val all = tools.rows("all")
     var unfolded by rememberSaveable { mutableStateOf("") }
     var showsAll by rememberSaveable { mutableStateOf(false) }

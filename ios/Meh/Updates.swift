@@ -1,25 +1,5 @@
 import SwiftUI
 
-struct UpdateLine: Codable, Identifiable, Equatable, Sendable {
-    enum Stage: String, Codable, Sendable {
-        case waiting, going, done
-    }
-
-    let key: String
-    let logo: String
-    let name: String
-    let version: String?
-    let status: String
-    let aloud: String
-    let stage: Stage
-    let share: Double?
-    var id: String { key }
-}
-
-enum UpdateMark: String, Codable, Sendable {
-    case turning, waiting
-}
-
 struct Turning<Content: View>: View {
     var turns = true
     @ViewBuilder let content: Content

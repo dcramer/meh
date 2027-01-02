@@ -19,7 +19,8 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 @Composable
-fun SkillReview(gateway: Gateway, skill: JSONObject, dismiss: () -> Unit, isOn: () -> Unit) {
+fun SkillReview(gateway: Gateway, skill: ReviewableSkill, dismiss: () -> Unit, isOn: () -> Unit) {
+    val sent = remember(skill) { JSONObject(phoneJson.encodeToString(skill)) }
     var read by remember { mutableStateOf<JSONObject?>(null) }
     var trouble by remember { mutableStateOf<String?>(null) }
     var isTurning by remember { mutableStateOf(false) }
@@ -36,7 +37,7 @@ fun SkillReview(gateway: Gateway, skill: JSONObject, dismiss: () -> Unit, isOn: 
     }
 
     LaunchedEffect(skill) {
-        trying { read = gateway.request(json("ask" to "review_skill", "skill" to skill)) as? JSONObject }
+        trying { read = gateway.request(json("ask" to "review_skill", "skill" to sent)) as? JSONObject }
     }
 
     Sheet(dismiss, large = true) {
@@ -50,13 +51,13 @@ fun SkillReview(gateway: Gateway, skill: JSONObject, dismiss: () -> Unit, isOn: 
                 trouble?.let { FailedLine(it) }
             }
             Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val approves = skill.bool("has_changed")
-                if (approves && !skill.bool("is_on")) {
+                val approves = skill.hasChanged
+                if (approves && !skill.isOn) {
                     PlainButton("Leave it off") {
-                        if (skill.bool("takes_all")) {
+                        if (skill.takesAll) {
                             confirmingLeave = true
                         } else {
-                            gateway.ask("leave_skill_off", "skill" to skill)
+                            gateway.ask("leave_skill_off", "skill" to sent)
                             dismiss()
                         }
                     }
@@ -70,7 +71,7 @@ fun SkillReview(gateway: Gateway, skill: JSONObject, dismiss: () -> Unit, isOn: 
                     isTurning = true
                     scope.launch {
                         trying {
-                            gateway.request(json("ask" to "turn_skill_on", "skill" to skill, "sum" to sum))
+                            gateway.request(json("ask" to "turn_skill_on", "skill" to sent, "sum" to sum))
                             isOn()
                         }
                         isTurning = false
@@ -82,17 +83,17 @@ fun SkillReview(gateway: Gateway, skill: JSONObject, dismiss: () -> Unit, isOn: 
 
     if (confirmingLeave) {
         ConfirmAction(
-            title = "Leave ${skill.str("name")} off?",
+            title = "Leave ${skill.name} off?",
             button = "Leave it off",
             dismiss = { confirmingLeave = false },
             confirm = {
                 confirmingLeave = false
-                gateway.ask("leave_skill_off", "skill" to skill)
+                gateway.ask("leave_skill_off", "skill" to sent)
                 dismiss()
             }
         ) {
             Text(
-                "New skills from ${skill.str("source")} won't turn on automatically either.",
+                "New skills from ${skill.source} won't turn on automatically either.",
                 style = Type.reading, color = LocalLook.current.quiet
             )
         }

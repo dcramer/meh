@@ -34,7 +34,7 @@ use crate::{
         Eye, Screens, Which, locked,
         viewport::{Does as OnGlass, Glass, Wants as FromGlass},
     },
-    services::{Doing, ServiceAct, ServicePage, Services},
+    services::{Doing, ServicePage, Services, scope_of},
     session_state::{self, Last},
     settings::{self, Prefs},
     sign_ins::{self, Goes, ISNT_OPEN, SignIns},
@@ -106,7 +106,7 @@ use meh_link::{
     search::Results,
     shared::ToolOwner,
 };
-use meh_phone_api::{self as api, GatewayStatus, PhoneEvent};
+use meh_phone_api::{self as api, GatewayStatus, PhoneEvent, ServiceAction};
 use meh_proto::{
     formatting,
     id::{DeviceId, ProfileId, ThreadId},
@@ -966,7 +966,7 @@ impl Actor {
                 last: self.you.last(),
             },
         );
-        self.tell(view);
+        self.tell(json!(PhoneEvent::View(Box::new(view))));
         self.tell_thread_artifacts();
         let starting = self.starting.news(&self.board.index);
         let space_form = self.space_form.news(&self.board.index, self.can_operate());
@@ -2452,11 +2452,11 @@ impl Actor {
         self.reply(id, Ok(Value::Null));
     }
 
-    fn act_on_service(&mut self, owner: ToolOwner, act: ServiceAct) {
+    fn act_on_service(&mut self, owner: ToolOwner, act: ServiceAction) {
         let Some(row) = connectors::row_of(&self.board.index, owner) else {
             return self.toast_cant(ISNT_THERE);
         };
-        if !self.own_may(act.scope()) {
+        if !self.own_may(scope_of(&act)) {
             return self.toast_cant(DOESNT_MANAGE);
         }
         let offers = self.with_services(|_, its| its.offers(&row));
@@ -2464,22 +2464,22 @@ impl Actor {
             return self.toast_cant("This action isn't available right now.");
         }
         match act {
-            ServiceAct::SignIn | ServiceAct::SwitchAccount => {
+            ServiceAction::SignIn | ServiceAction::SwitchAccount => {
                 self.board
                     .stops(|its: &TryConnector| its.connector == owner);
                 let page = self.sign_ins.opens_its_page(&mut self.board, owner);
                 self.tell_each(page);
             }
-            ServiceAct::SignOut => {
+            ServiceAction::SignOut => {
                 self.board
                     .stops(|its: &TryConnector| its.connector == owner);
                 drop(self.board.does(SignOut { connector: owner }));
             }
-            ServiceAct::Check => {
+            ServiceAction::Check => {
                 self.service.looks_again();
                 drop(self.board.does(TryConnector { connector: owner }));
             }
-            ServiceAct::AddKey | ServiceAct::SetKey { .. } => {
+            ServiceAction::AddKey | ServiceAction::SetKey { .. } => {
                 match self.permission_sheet.open_key(&self.board, owner, act) {
                     Ok(_) => self.tell_permission_sheet(),
                     Err(why) => self.toast_cant(&why),

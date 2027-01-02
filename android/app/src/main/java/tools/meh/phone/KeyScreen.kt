@@ -52,7 +52,7 @@ internal fun ColumnScope.KeyLimits(gateway: Gateway, key: String, pace: String) 
             }
         }
     }
-    page.obj("limits")?.let { LimitsGroup(it, pace) }
+    page.typedOrNull<ProfileLimits>("limits")?.let { LimitsGroup(it, pace) }
 }
 
 @Composable
@@ -76,7 +76,9 @@ internal fun ColumnScope.KeySections(gateway: Gateway, key: String, name: String
     RowGroup("Agents that may use it") {
         for (agent in page.rows("agents")) {
             val on = agent.bool("is_on")
-            AgentRow(agent, on) { scope.launch { turn(agent.str("harness"), !on, sure = false) } }
+            AgentRow(
+                agent.str("icon"), agent.str("name"), on, agent.str("detail"), isTurnedOff = agent.bool("is_turned_off")
+            ) { scope.launch { turn(agent.str("harness"), !on, sure = false) } }
         }
     }
     SettingsGroup {
@@ -91,13 +93,12 @@ internal fun ColumnScope.KeySections(gateway: Gateway, key: String, name: String
 }
 
 @Composable
-internal fun LimitsGroup(limits: JSONObject, pace: String) {
-    val windows = limits.rows("windows")
-    val note = limits.str("note").ifEmpty { pace }
+internal fun LimitsGroup(limits: ProfileLimits, pace: String) {
+    val note = limits.note ?: pace
     RowGroup("Limits") {
         Panel {
             Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                for (window in windows) Meter(window, Modifier.fillMaxWidth())
+                for (window in limits.windows) Meter(window, Modifier.fillMaxWidth())
                 if (note.isNotEmpty()) Text(note, style = Type.control, color = LocalLook.current.quiet)
             }
         }
@@ -105,9 +106,11 @@ internal fun LimitsGroup(limits: JSONObject, pace: String) {
 }
 
 @Composable
-internal fun AgentRow(agent: JSONObject, on: Boolean, turn: () -> Unit) {
+internal fun AgentRow(
+    icon: String, name: String, on: Boolean, detail: String = "", isTurnedOff: Boolean = false, turn: () -> Unit
+) {
     val look = LocalLook.current
-    val canTurn = !agent.bool("is_turned_off")
+    val canTurn = !isTurnedOff
     Box(Modifier.press(canTurn, action = turn).semantics(mergeDescendants = true) {
         role = Role.Switch
         toggleableState = ToggleableState(on)
@@ -117,10 +120,9 @@ internal fun AgentRow(agent: JSONObject, on: Boolean, turn: () -> Unit) {
                 Modifier.alpha(if (canTurn) 1f else 0.5f),
                 horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(Modifier.width(24.dp), Alignment.Center) { Icon(agent.str("icon"), color = look.code) }
+                Box(Modifier.width(24.dp), Alignment.Center) { Icon(icon, color = look.code) }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(agent.str("name"), style = Type.sans(Size.control, FontWeight.SemiBold), color = look.text)
-                    val detail = agent.str("detail")
+                    Text(name, style = Type.sans(Size.control, FontWeight.SemiBold), color = look.text)
                     if (detail.isNotEmpty()) Text(detail, style = Type.control, color = look.quiet)
                 }
                 Switch(on)

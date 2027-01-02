@@ -47,8 +47,8 @@ class Notifications(private val gateway: Gateway) {
     }
 
     fun refresh() {
-        val unread = gateway.state.rows("unread").map { it.str("thread") }.toSet()
-        val signIns = gateway.state.strings("sign_ins")
+        val unread = gateway.view.unread.mapNotNull { it.thread }.toSet()
+        val signIns = gateway.view.signIns
         for (item in center.activeNotifications) {
             val to = item.notification.extras.getString(signInKey)
             if (to != null && to !in signIns) center.cancel(item.tag, item.id)

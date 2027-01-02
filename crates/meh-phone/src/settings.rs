@@ -22,10 +22,13 @@ use meh_link::{
     keys::replace_private,
     shared::{ExtensionSummary, SkillOrigin, ToolOwner},
 };
-use meh_phone_api::DeviceInfo;
+use meh_phone_api::{
+    ConnectorInfo, DeviceInfo, ExtensionInfo, ExtensionPageRef, ExtensionProfileRef, LinkedSkills,
+    ProfileInfo, ServiceAccount, SettingsSummary, SkillSourceInfo, SkillSourceKind,
+    SkillSourceOwner, SkillSourceSkill,
+};
 use meh_proto::{extension::ExtensionId, thread::State};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
@@ -126,7 +129,7 @@ pub fn set_skill_request(
     })
 }
 
-fn account_view(row: &ConnectorRow, its: &Services) -> Value {
+fn service_account(row: &ConnectorRow, its: &Services) -> ServiceAccount {
     let acts = its.offers(row);
     let in_browser = its.in_browser == Some(row.id);
     let is_switching = row.way_in.acts.contains(&Act::SwitchAccount);
@@ -144,30 +147,36 @@ fn account_view(row: &ConnectorRow, its: &Services) -> Value {
     } else {
         None
     };
-    json!({
-        "owner": row.id,
-        "words": words,
-        "about": about,
-        "needs_you": row.way_in.needs_you,
-        "main": acts.main,
-        "more": acts.more,
-        "doing": (its.doing)(row.id).filter(|doing| *doing == Doing::SigningOut).map(Doing::words),
-        "is_checking": its.is_checking(row),
-        "desktop_note": desktop_note,
-        "in_browser": in_browser,
+    let doing = (its.doing)(row.id).filter(|doing| *doing == Doing::SigningOut);
+    ServiceAccount {
+        owner: row.id.to_string(),
+        words: words.to_owned(),
+        about: about.to_owned(),
+        needs_you: row.way_in.needs_you,
+        main: acts.main,
+        more: acts.more,
+        doing: doing.map(|doing| doing.words().to_owned()),
+        is_checking: its.is_checking(row),
+        desktop_note: desktop_note.map(str::to_owned),
+        in_browser,
+    }
+}
+
+fn linked_skills(
+    index: &Index,
+    whose: ToolOwner,
+    manages: bool,
+    stale: bool,
+) -> Option<LinkedSkills> {
+    let source = client_skills::source(index, &SkillOrigin::Connector(whose))?;
+    Some(LinkedSkills {
+        id: source.is.from.to_string(),
+        how_many: source.how_many(),
+        needs_you: source.is.review.is_some() && manages && !stale,
     })
 }
 
-fn linked_skills(index: &Index, whose: ToolOwner, manages: bool, stale: bool) -> Option<Value> {
-    let source = client_skills::source(index, &SkillOrigin::Connector(whose))?;
-    Some(json!({
-        "id": source.is.from.to_string(),
-        "how_many": source.how_many(),
-        "needs_you": source.is.review.is_some() && manages && !stale,
-    }))
-}
-
-pub fn connectors(index: &Index, its: &Services) -> Vec<Value> {
+pub fn connectors(index: &Index, its: &Services) -> Vec<ConnectorInfo> {
     let (manages, stale) = (its.may(Scope::Manage), its.stale);
     let rows = connectors::rows(index);
     rows.into_iter()
@@ -180,9 +189,9 @@ pub fn connectors(index: &Index, its: &Services) -> Vec<Value> {
             let needs_you = row.waits_for_a_sign_in() && !stale;
             let action_needs_you = needs_you && manages && services::signs_in(&row);
             let mark = if needs_you {
-                Some("needs_you")
+                Some(State::NeedsYou)
             } else if !problems.is_empty() && !stale {
-                Some("failed")
+                Some(State::Failed)
             } else {
                 None
             };
@@ -215,26 +224,25 @@ pub fn connectors(index: &Index, its: &Services) -> Vec<Value> {
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join(", ");
-            let account = account_view(&row, its);
+            let account = service_account(&row, its);
             let skills = linked_skills(index, row.id, manages, stale);
-            json!({
-                "id": id,
-                "owner": row.id,
-                "name": row.name,
-                "icon": meh_client::icons::CONNECTOR,
-                "host": row.host,
-                "address": row.address,
-                "is_on_the_device": row.is_on_the_device,
-                "subtitle": subtitle,
-                "only_for": row.only_for,
-                "used_in": used_in,
-                "mark": mark,
-                "needs_you": action_needs_you,
-                "account": account,
-                "problems": problems,
-                "skills": skills,
-                "aloud": aloud,
-            })
+            ConnectorInfo {
+                id,
+                problems: problems.to_vec(),
+                name: row.name,
+                icon: meh_client::icons::CONNECTOR.to_owned(),
+                host: row.host,
+                address: row.address,
+                is_on_the_device: row.is_on_the_device,
+                subtitle,
+                only_for: row.only_for,
+                used_in,
+                mark,
+                needs_you: action_needs_you,
+                account,
+                skills,
+                aloud,
+            }
         })
         .collect()
 }
@@ -247,7 +255,7 @@ fn source_icon(icon: &PageIcon) -> String {
     }
 }
 
-pub fn skill_sources(index: &Index, manages: bool, stale: bool, now: u64) -> Vec<Value> {
+pub fn skill_sources(index: &Index, manages: bool, stale: bool, now: u64) -> Vec<SkillSourceInfo> {
     let mut sources = client_skills::sources(index);
     sources.sort_by_key(|source| (source.is.review.is_none(), source.is.name.to_lowercase()));
     sources
@@ -261,7 +269,7 @@ pub fn skill_sources(index: &Index, manages: bool, stale: bool, now: u64) -> Vec
                 .unwrap_or_else(|| source.names());
             let mut skills_list: Vec<_> = source.is.skills.iter().collect();
             skills_list.sort_by_key(|skill| (skill.review.is_none(), skill.name.to_lowercase()));
-            let skills_json: Vec<Value> = skills_list
+            let skills: Vec<_> = skills_list
                 .into_iter()
                 .map(|skill| {
                     let is_on = matches!(skill.is, SkillIsNow::On | SkillIsNow::Coming);
@@ -273,33 +281,33 @@ pub fn skill_sources(index: &Index, manages: bool, stale: bool, now: u64) -> Vec
                         && skill.is != SkillIsNow::CantBeUsed
                         && (is_on || skill.sum.is_some());
                     let review = (manages && !stale && needs_review)
-                        .then(|| skills::ToReview::from_source(&source, skill));
-                    json!({
-                        "id": skill.id,
-                        "name": skill.name,
-                        "about": skill.about,
-                        "says": says,
-                        "sum": skill.sum,
-                        "is_on": is_on,
-                        "is_downloading": skill.is == SkillIsNow::Coming || skill.is_updating,
-                        "needs_review": needs_review,
-                        "can_toggle": can_toggle,
-                        "cant_use": skill.is == SkillIsNow::CantBeUsed && !needs_review,
-                        "review": review,
-                    })
+                        .then(|| skills::reviewable(&source, skill));
+                    SkillSourceSkill {
+                        id: skill.id.clone(),
+                        name: skill.name.clone(),
+                        about: skill.about.clone(),
+                        says,
+                        sum: skill.sum.clone(),
+                        is_on,
+                        is_downloading: skill.is == SkillIsNow::Coming || skill.is_updating,
+                        needs_review,
+                        can_toggle,
+                        cant_use: skill.is == SkillIsNow::CantBeUsed && !needs_review,
+                        review,
+                    }
                 })
                 .collect();
             let owner = match &source.is.from {
-                SkillOrigin::Connector(ToolOwner::Connector(id)) => Some(json!({
-                    "kind": "connector",
-                    "id": id.to_string(),
-                    "label": "Open connector",
-                })),
-                SkillOrigin::Connector(ToolOwner::Extension(id)) => Some(json!({
-                    "kind": "extension",
-                    "id": id.to_string(),
-                    "label": "Open extension",
-                })),
+                SkillOrigin::Connector(ToolOwner::Connector(id)) => Some(SkillSourceOwner {
+                    kind: SkillSourceKind::Connector,
+                    id: id.to_string(),
+                    label: "Open connector".to_owned(),
+                }),
+                SkillOrigin::Connector(ToolOwner::Extension(id)) => Some(SkillSourceOwner {
+                    kind: SkillSourceKind::Extension,
+                    id: id.to_string(),
+                    label: "Open extension".to_owned(),
+                }),
                 SkillOrigin::Repository(_) => None,
             };
             let how_many = source.how_many();
@@ -314,28 +322,26 @@ pub fn skill_sources(index: &Index, manages: bool, stale: bool, now: u64) -> Vec
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join(", ");
-            json!({
-                "id": source.is.from.to_string(),
-                "name": source.is.name,
-                "icon": source_icon(&source.icon),
-                "only_for": source.only_for,
-                "detail": detail,
-                "is_loud": is_loud,
-                "how_many": how_many,
-                "on_count": source.is.how_many_on(),
-                "total_count": source.is.skills.len(),
-                "needs_you": source.is.review.is_some() && manages && !stale,
-                "is_reading": source.is_reading,
-                "trouble": trouble,
-                "checked": source.checked(now),
-                "has_more": source.is.has_more,
-                "takes_all": source.is.takes_all,
-                "is_trusted": source.is.is_trusted,
-                "search": is_many(source.is.skills.len()),
-                "owner": owner,
-                "skills": skills_json,
-                "aloud": aloud,
-            })
+            SkillSourceInfo {
+                id: source.is.from.to_string(),
+                icon: source_icon(&source.icon),
+                detail,
+                is_loud,
+                how_many,
+                on_count: source.is.how_many_on() as u32,
+                needs_you: source.is.review.is_some() && manages && !stale,
+                is_reading: source.is_reading,
+                trouble,
+                checked: source.checked(now),
+                has_more: source.is.has_more,
+                takes_all: source.is.takes_all,
+                search: is_many(source.is.skills.len()),
+                owner,
+                skills,
+                aloud,
+                name: source.is.name,
+                only_for: source.only_for,
+            }
         })
         .collect()
 }
@@ -362,10 +368,10 @@ fn extension_kind(index: &Index, id: &str, about: &ExtensionSummary) -> &'static
     }
 }
 
-pub fn extensions(index: &Index, its: &Services) -> Vec<Value> {
+pub fn extensions(index: &Index, its: &Services) -> Vec<ExtensionInfo> {
     let (manages, stale) = (its.may(Scope::Manage), its.stale);
     let all_pages = Pages::of(index, None);
-    let mut rows: Vec<(bool, bool, String, Value)> = index
+    let mut rows: Vec<_> = index
         .state
         .extension_ids()
         .filter(|id| index.state.shows(id) && index.state.has_on(id))
@@ -383,7 +389,7 @@ pub fn extensions(index: &Index, its: &Services) -> Vec<Value> {
             if let Some(why) = &ext_state.works_nowhere {
                 problems.push(sentence(why));
             }
-            let account = connector_row.as_ref().map(|row| account_view(row, its));
+            let account = connector_row.as_ref().map(|row| service_account(row, its));
             let signs_in = connector_row.as_ref().is_some_and(services::signs_in);
             let cant_sign_in = about
                 .account
@@ -406,9 +412,9 @@ pub fn extensions(index: &Index, its: &Services) -> Vec<Value> {
             let sign_in_actionable = sign_in_needs_attention && manages && !stale && signs_in;
             let needs_you = !stale && (sign_in_actionable || needs_setup);
             let mark = if !stale && (sign_in_needs_attention || needs_setup) {
-                Some("needs_you")
+                Some(State::NeedsYou)
             } else if !problems.is_empty() && !stale {
-                Some("failed")
+                Some(State::Failed)
             } else {
                 None
             };
@@ -444,26 +450,21 @@ pub fn extensions(index: &Index, its: &Services) -> Vec<Value> {
                 .state
                 .used_in(owner)
                 .map(|scope| scope.words(&index.state));
-            let related_profiles: Vec<Value> = provider_keys::with_extension(&index.state, id)
+            let related_profiles = provider_keys::with_extension(&index.state, id)
                 .into_iter()
-                .map(|(pid, profile)| {
-                    let canonical = profiles::listed_as(&index.state, pid);
-                    json!({
-                        "id": canonical,
-                        "name": profile.name,
-                    })
+                .map(|(pid, profile)| ExtensionProfileRef {
+                    id: profiles::listed_as(&index.state, pid),
+                    name: profile.name.clone(),
                 })
                 .collect();
-            let pages: Vec<Value> = if index.state.has_use_for_a_page(ext_id, Inside::Account) {
+            let pages = if index.state.has_use_for_a_page(ext_id, Inside::Account) {
                 all_pages
                     .all_of_account(ext_id)
-                    .map(|page| {
-                        json!({
-                            "extension": ext_id,
-                            "page": page.page,
-                            "name": page.name,
-                            "icon": icon_or_puzzle(&page.icon),
-                        })
+                    .map(|page| ExtensionPageRef {
+                        extension_id: ext_id,
+                        page: page.page,
+                        name: page.name.clone(),
+                        icon: icon_or_puzzle(&page.icon).to_owned(),
                     })
                     .collect()
             } else {
@@ -477,45 +478,49 @@ pub fn extensions(index: &Index, its: &Services) -> Vec<Value> {
                 .filter(|part| !part.is_empty())
                 .collect::<Vec<_>>()
                 .join(", ");
-            let value = json!({
-                "id": id,
-                "owner": owner,
-                "name": name,
-                "icon": icon_or_puzzle(about.icon.as_deref().unwrap_or("")),
-                "kind": kind,
-                "is_experimental": about.is_experimental,
-                "host": host,
-                "subtitle": subtitle,
-                "used_in": used_in,
-                "mark": mark,
-                "needs_you": needs_you,
-                "account": account,
-                "setup_note": setup_note,
-                "problems": problems,
-                "profiles": related_profiles,
-                "pages": pages,
-                "skills": skills,
-                "aloud": aloud,
-            });
-            Some((!needs_you, problems.is_empty(), name.to_lowercase(), value))
+            Some(ExtensionInfo {
+                id: id.to_string(),
+                name,
+                icon: icon_or_puzzle(about.icon.as_deref().unwrap_or("")).to_owned(),
+                kind: kind.to_owned(),
+                is_experimental: about.is_experimental,
+                host,
+                subtitle,
+                used_in,
+                mark,
+                needs_you,
+                account,
+                setup_note: setup_note.map(str::to_owned),
+                problems,
+                profiles: related_profiles,
+                pages,
+                skills,
+                aloud,
+            })
         })
         .collect();
-    rows.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
-    rows.into_iter().map(|(.., value)| value).collect()
+    rows.sort_by_cached_key(|its| {
+        (
+            !its.needs_you,
+            its.problems.is_empty(),
+            its.name.to_lowercase(),
+        )
+    });
+    rows
 }
 
 pub struct SummaryInputs<'a> {
     pub devices: &'a [DeviceInfo],
-    pub profiles: &'a [Value],
-    pub connectors: &'a [Value],
-    pub skill_sources: &'a [Value],
-    pub extensions: &'a [Value],
+    pub profiles: &'a [ProfileInfo],
+    pub connectors: &'a [ConnectorInfo],
+    pub skill_sources: &'a [SkillSourceInfo],
+    pub extensions: &'a [ExtensionInfo],
     pub manages: bool,
     pub stale: bool,
     pub notify_finished: bool,
 }
 
-pub fn summary(inputs: SummaryInputs<'_>) -> Value {
+pub fn summary(inputs: SummaryInputs<'_>) -> SettingsSummary {
     let SummaryInputs {
         devices,
         profiles,
@@ -526,14 +531,8 @@ pub fn summary(inputs: SummaryInputs<'_>) -> Value {
         stale,
         notify_finished,
     } = inputs;
-    let on_skills: u64 = skill_sources
-        .iter()
-        .filter_map(|source| source["on_count"].as_u64())
-        .sum();
-    let total_skills: u64 = skill_sources
-        .iter()
-        .filter_map(|source| source["total_count"].as_u64())
-        .sum();
+    let on_skills: u32 = skill_sources.iter().map(|source| source.on_count).sum();
+    let total_skills: usize = skill_sources.iter().map(|source| source.skills.len()).sum();
     let skills_say = if total_skills == 0 {
         String::new()
     } else {
@@ -541,35 +540,38 @@ pub fn summary(inputs: SummaryInputs<'_>) -> Value {
     };
     let skills_search_count: usize = skill_sources
         .iter()
-        .map(|source| source["total_count"].as_u64().unwrap_or(0).max(1) as usize)
+        .map(|source| source.skills.len().max(1))
         .sum();
     let devices_needs_you = !stale && devices.iter().any(|it| it.mark == Some(State::NeedsYou));
-    let profiles_needs_you = !stale && manages && profiles.iter().any(|p| p["needs_you"] == true);
-    let connectors_needs_you =
-        !stale && manages && connectors.iter().any(|c| c["needs_you"] == true);
-    let skills_needs_you =
-        !stale && manages && skill_sources.iter().any(|s| s["needs_you"] == true);
-    let extensions_needs_you = !stale && extensions.iter().any(|e| e["needs_you"] == true);
-    json!({
-        "notify_finished": notify_finished,
-        "devices_needs_you": devices_needs_you,
-        "profiles_needs_you": profiles_needs_you,
-        "connectors_needs_you": connectors_needs_you,
-        "skills_needs_you": skills_needs_you,
-        "skills_say": skills_say,
-        "extensions_needs_you": extensions_needs_you,
-        "search_devices": is_many(devices.len()),
-        "search_profiles": is_many(profiles.len()),
-        "search_connectors": is_many(connectors.len()),
-        "search_skills": is_many(skills_search_count),
-        "search_extensions": is_many(extensions.len()),
-    })
+    let profiles_needs_you = !stale && manages && profiles.iter().any(|p| p.needs_you);
+    let connectors_needs_you = !stale && manages && connectors.iter().any(|c| c.needs_you);
+    let skills_needs_you = !stale && manages && skill_sources.iter().any(|s| s.needs_you);
+    let extensions_needs_you = !stale && extensions.iter().any(|e| e.needs_you);
+    SettingsSummary {
+        notify_finished,
+        devices_needs_you,
+        profiles_needs_you,
+        connectors_needs_you,
+        skills_needs_you,
+        skills_say,
+        extensions_needs_you,
+        search_devices: is_many(devices.len()),
+        search_profiles: is_many(profiles.len()),
+        search_connectors: is_many(connectors.len()),
+        search_skills: is_many(skills_search_count),
+        search_extensions: is_many(extensions.len()),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use meh_client_mock::{Mock, Pacing, Scenario};
+    use serde_json::{Value, json};
+
+    fn sent<T: serde::Serialize>(all: Vec<T>) -> Vec<Value> {
+        all.iter().map(|its| json!(its)).collect()
+    }
 
     #[test]
     fn prefs_persist_and_default_to_notify_finished() {
@@ -591,7 +593,7 @@ mod tests {
         let link = mock.link(tokio::runtime::Handle::current());
         let index = link.index().await.unwrap();
 
-        let with_manage = connectors(&index, &Services::for_a_phone());
+        let with_manage = sent(connectors(&index, &Services::for_a_phone()));
         assert!(!with_manage.is_empty());
         let linear = with_manage
             .iter()
@@ -599,9 +601,9 @@ mod tests {
             .expect("Linear connector");
         assert_eq!(linear["mark"], "needs_you");
         assert_eq!(linear["needs_you"], true);
-        assert_eq!(linear["account"]["main"]["words"], "Sign in again");
+        assert_eq!(linear["account"]["main"]["label"], "Sign in again");
 
-        let without_manage = connectors(&index, &Services::that_only_reads());
+        let without_manage = sent(connectors(&index, &Services::that_only_reads()));
         let linear_ro = without_manage
             .iter()
             .find(|c| c["name"] == "Linear")
@@ -658,7 +660,7 @@ mod tests {
             .skill_sources
             .push(serde_json::from_value(source_json).unwrap());
 
-        let sources = skill_sources(&index, true, false, 100);
+        let sources = sent(skill_sources(&index, true, false, 100));
         assert_eq!(sources.len(), 1);
         assert_eq!(sources[0]["needs_you"], true);
         assert_eq!(sources[0]["takes_all"], true);
@@ -673,7 +675,7 @@ mod tests {
         assert_eq!(list[2]["id"], "lint");
         assert_eq!(list[2]["can_toggle"], true);
 
-        let ro = skill_sources(&index, false, false, 100);
+        let ro = sent(skill_sources(&index, false, false, 100));
         assert_eq!(ro[0]["needs_you"], false);
         for item in ro[0]["skills"].as_array().unwrap() {
             assert_eq!(item["can_toggle"], false);
@@ -797,9 +799,9 @@ mod tests {
             },
         );
 
-        let rows = connectors(&index, &Services::for_a_phone());
+        let rows = sent(connectors(&index, &Services::for_a_phone()));
         let docs = rows.iter().find(|r| r["name"] == "Docs").unwrap();
-        assert_eq!(docs["account"]["main"]["words"], "Sign in");
+        assert_eq!(docs["account"]["main"]["label"], "Sign in");
 
         let broken = rows.iter().find(|r| r["name"] == "Broken").unwrap();
         assert_eq!(broken["mark"], "failed");
@@ -874,7 +876,7 @@ mod tests {
         );
         index.states = Some(derived);
 
-        let rows = extensions(&index, &Services::for_a_phone());
+        let rows = sent(extensions(&index, &Services::for_a_phone()));
         let acme = rows.iter().find(|r| r["id"] == "acme").unwrap();
         assert_eq!(acme["kind"], "Service");
         assert_eq!(
@@ -886,7 +888,7 @@ mod tests {
         assert_eq!(acme["subtitle"], "Not signed in");
 
         index.services.get_mut("acme").unwrap().has_answered = true;
-        let rows_after = extensions(&index, &Services::for_a_phone());
+        let rows_after = sent(extensions(&index, &Services::for_a_phone()));
         let acme_after = rows_after.iter().find(|r| r["id"] == "acme").unwrap();
         assert_eq!(acme_after["mark"], "needs_you");
         assert_eq!(acme_after["needs_you"], true);

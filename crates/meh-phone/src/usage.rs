@@ -11,6 +11,7 @@ use meh_link::{
     api::{Index, profiles::Room, usage::UsageKept},
     shared::Profile,
 };
+use meh_phone_api::LimitWindow;
 use meh_proto::id::{DeviceId, ProfileId};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -165,16 +166,16 @@ pub fn beside_its_name(name: &str, room: &Room, now: u64) -> String {
     }
 }
 
-pub fn windows(limits: &Limits) -> Vec<Value> {
+pub fn windows(limits: &Limits) -> Vec<LimitWindow> {
     let windows = limits.windows.iter().map(|window| {
         let says_left = window.left.map(|left| format!("{left:.0}% left"));
-        json!({
-            "name": window.name,
-            "left": window.left,
-            "says_left": says_left,
-            "low": window.left.is_some_and(|left| left < LOW),
-            "resets": window.resets,
-        })
+        LimitWindow {
+            name: window.name.clone(),
+            left: window.left,
+            says_left,
+            low: window.left.is_some_and(|left| left < LOW),
+            resets: window.resets.clone(),
+        }
     });
     windows.collect()
 }

@@ -390,7 +390,7 @@ fun Sidebar(
                     }
                     if (threadSections.isEmpty() && pages.isEmpty() && pinnedArtifacts.isEmpty()) item(key = "empty") {
                         val line = when {
-                            gateway.state.bool("synced") -> "No threads yet."
+                            gateway.view.synced -> "No threads yet."
                             gateway.standing == Standing.Connecting -> "Loading threads…"
                             else -> "Threads will show up once ${gateway.name.ifEmpty { "your gateway" }} is back."
                         }
@@ -610,11 +610,11 @@ private fun PageRow(gateway: Gateway, page: SidebarPage, active: Boolean, action
 private fun BellCircle(gateway: Gateway, active: Boolean, size: Dp, action: () -> Unit) {
     val look = LocalLook.current
     val fill = if (active) look.popChosen else look.pop
-    val news = gateway.state.str("news")
-    val updating = gateway.state.str("updating")
+    val news = gateway.view.news
+    val updating = gateway.view.updating
     val label = when (news) {
-        "" -> if (updating.isEmpty()) "Inbox" else "Inbox, updating"
-        "needs_you" -> "Inbox, needs you"
+        null -> if (updating == null) "Inbox" else "Inbox, updating"
+        RowState.NeedsYou -> "Inbox, needs you"
         else -> "Inbox, new"
     }
     Box(
@@ -628,12 +628,12 @@ private fun BellCircle(gateway: Gateway, active: Boolean, size: Dp, action: () -
         contentAlignment = Alignment.Center
     ) {
         Icon(Icons.notifications, Size.iconAlone, if (active) look.text else look.quiet)
-        if (news.isNotEmpty()) {
+        if (news != null) {
             Box(
                 Modifier.offset(x = 8.dp, y = (-8).dp).size(11.dp).background(fill, CircleShape),
                 contentAlignment = Alignment.Center
-            ) { StateMark(rowState(news)) }
-        } else if (updating.isNotEmpty()) {
+            ) { StateMark(news) }
+        } else if (updating != null) {
             Box(
                 Modifier.offset(x = 8.dp, y = (-8).dp).size(12.dp).background(fill, CircleShape),
                 contentAlignment = Alignment.Center

@@ -35,7 +35,7 @@ struct ProfileScreen: View {
                             Button("Rename") {
                                 renaming = true
                             }
-                            if profile.key != nil && profile.isOauthProvider != true {
+                            if profile.key != nil && !profile.isOauthProvider {
                                 Button("Replace key…") { signingInAgain = true }
                             }
                             if profile.canSignInAgain {
@@ -77,7 +77,7 @@ struct ProfileScreen: View {
                                 }
                             }
                             .outlinedGroup()
-                        } else if profile.lacksAModel == true, profile.key != nil {
+                        } else if profile.lacksAModel, profile.key != nil {
                             Panel {
                                 HStack(spacing: 12) {
                                     StateMark(state: .needsYou)
@@ -276,7 +276,7 @@ struct ProfileScreen: View {
             }
         }
         if let update = profile.agentUpdate {
-            if update.checked.isEmpty, update.act == nil, update.behind.isEmpty {
+            if update.checked.isEmpty, update.action == nil, update.behind.isEmpty {
                 Panel(isSlim: true) { LabelAndValue(label: update.name, value: update.title) }
                     .accessibilityElement(children: .combine)
             } else {
@@ -417,7 +417,7 @@ private struct AgentUpdateRows: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        if !update.checked.isEmpty || update.act != nil {
+        if !update.checked.isEmpty || update.action != nil {
             Panel {
                 BesideOrBelow(spacing: 12) {
                     Text(update.checked)
@@ -425,10 +425,10 @@ private struct AgentUpdateRows: View {
                         .foregroundStyle(look.quiet)
                         .fixedSize(horizontal: false, vertical: true)
                 } second: {
-                    if let act = update.act {
+                    if let action = update.action {
                         HStack(spacing: 8) {
                             if isAsking { ProgressView().controlSize(.small) }
-                            PlainButton(words: act == "update" ? "Update now" : "Check now") { ask(act) }
+                            PlainButton(words: action == .update ? "Update now" : "Check now") { ask(action) }
                                 .disabled(isAsking)
                         }
                     }
@@ -460,13 +460,13 @@ private struct AgentUpdateRows: View {
         }
     }
 
-    private func ask(_ act: String) {
+    private func ask(_ action: AgentUpdateAction) {
         guard !isAsking else { return }
         isAsking = true
         trouble = nil
         Task {
             do {
-                try await gateway.ask(["ask": act == "update" ? "update_agent" : "check_agent", "harness": harness])
+                try await gateway.ask(["ask": action == .update ? "update_agent" : "check_agent", "harness": harness])
             } catch {
                 trouble = error.localizedDescription
             }
@@ -486,7 +486,7 @@ private struct FoundAccount: Identifiable {
 
 private enum SignInStep: Equatable {
     case choose
-    case installing(by: String)
+    case installing(SignInMethod)
     case oauth
     case chatgpt(url: String?)
     case keys
@@ -568,18 +568,18 @@ struct AddProfileSheet: View {
     private var keyChoice: KeyChoice? {
         if let picked { return picked }
         let provider = existing?.provider
-        return gateway.waysToPay?.keys.first { provider == nil ? $0.harness == harness : $0.id == provider }
+        return gateway.billingOptions?.keys.first { provider == nil ? $0.harness == harness : $0.id == provider }
     }
 
     private var plans: [PlanChoice] {
-        let all = gateway.waysToPay?.plans ?? []
+        let all = gateway.billingOptions?.plans ?? []
         guard let existing else { return all }
         return all.filter { $0.harness == existing.harness }
     }
 
     private var itsMakersKey: KeyChoice? {
         guard let existing else { return nil }
-        return gateway.waysToPay?.keys.first { $0.harness == existing.harness }
+        return gateway.billingOptions?.keys.first { $0.harness == existing.harness }
     }
 
     private var newKey: ProfileInfo? {
@@ -662,11 +662,11 @@ struct AddProfileSheet: View {
         }
         .task(id: currentDevice?.id) { await loadAccounts(on: currentDevice?.id) }
         .onChange(of: gateway.devices.map(\.agents)) {
-            if case .installing(let by) = step,
+            if case .installing(let method) = step,
                let device = currentDevice,
                device.agents.contains(harness)
             {
-                beginAfterInstall(by: by)
+                beginAfterInstall(method)
             }
         }
         .onChange(of: apiKey) {
@@ -780,11 +780,11 @@ struct AddProfileSheet: View {
                 ForEach(plans, id: \.name) { plan in
                     wayRow(icon: plan.icon, name: plan.name, detail: plan.detail) {
                         harness = plan.harness
-                        pickWay(plan.by)
+                        pickWay(plan.method)
                     }
                 }
                 if existing == nil {
-                    ForEach(gateway.waysToPay?.oauthProviders ?? []) { provider in
+                    ForEach(gateway.billingOptions?.oauthProviders ?? []) { provider in
                         wayRow(icon: provider.icon, name: provider.name, detail: "Sign in in your browser") {
                             pickOAuthProvider(provider)
                         }
@@ -792,7 +792,7 @@ struct AddProfileSheet: View {
                 }
                 if let key = itsMakersKey {
                     wayRow(icon: "key", name: "API key", detail: key.name) { pickKey(key) }
-                } else if existing == nil, let whose = gateway.waysToPay?.whoseKeys {
+                } else if existing == nil, let whose = gateway.billingOptions?.keyNames {
                     wayRow(icon: "key", name: "API key", detail: whose) {
                         trouble = nil
                         step = .keys
@@ -927,7 +927,7 @@ struct AddProfileSheet: View {
 
     private var keysView: some View {
         VStack(spacing: 1) {
-            ForEach(gateway.waysToPay?.keys ?? []) { key in
+            ForEach(gateway.billingOptions?.keys ?? []) { key in
                 wayRow(icon: key.icon, name: key.name, detail: key.says) { pickKey(key) }
             }
         }
@@ -964,7 +964,7 @@ struct AddProfileSheet: View {
             if let choice {
                 RowGroup(title: "Agents that may use it") {
                     ForEach(choice.agents) { agent in
-                        AgentRow(agent: agent, isOn: keyAgents.contains(agent.harness)) {
+                        AgentRow(icon: agent.icon, name: agent.name, isOn: keyAgents.contains(agent.harness)) {
                             keyAgents.formSymmetricDifference([agent.harness])
                         }
                     }
@@ -1027,14 +1027,14 @@ struct AddProfileSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
                 RowGroup(title: "Agents that may use it") {
                     ForEach(choice.agents) { agent in
-                        AgentRow(agent: agent, isOn: keyAgents.contains(agent.harness)) {
+                        AgentRow(icon: agent.icon, name: agent.name, isOn: keyAgents.contains(agent.harness)) {
                             keyAgents.formSymmetricDifference([agent.harness])
                         }
                     }
                 }
                 MainButton(words: "Sign in") { startProviderOAuth() }
                     .disabled(lacks)
-                if choice.allowsKey, let keyChoice = gateway.waysToPay?.keys.first(where: { $0.id == choice.id }) {
+                if choice.allowsKey, let keyChoice = gateway.billingOptions?.keys.first(where: { $0.id == choice.id }) {
                     PlainButton(words: "Use an API key instead") {
                         pickKey(keyChoice)
                     }
@@ -1083,13 +1083,15 @@ struct AddProfileSheet: View {
         deviceId = initialDevice ?? onlineWorkers.first?.id ?? ""
         harness = existing?.harness ?? ""
         group = existing?.group
-        if existing?.signInMethod == "provider_oauth" {
+        switch existing?.signInMethod {
+        case .providerOauth:
             step = .providerOAuth
             startProviderOAuth()
-        } else if existing?.signInMethod == "provider" {
+        case .provider:
             step = .provider
-        } else if let existing, let method = existing.signInMethod, !deviceId.isEmpty {
+        case .some(let method) where !deviceId.isEmpty:
             pickWay(method)
+        default: break
         }
     }
 
@@ -1138,21 +1140,21 @@ struct AddProfileSheet: View {
         keyName = ""
         if let maker = key.harness {
             harness = maker
-            pickWay("key")
+            pickWay(.key)
         } else {
             keyAgents = Set(key.agents.map(\.harness))
             step = .provider
         }
     }
 
-    private func pickWay(_ by: String) {
+    private func pickWay(_ method: SignInMethod) {
         trouble = nil
         guard let device = currentDevice else {
             trouble = "None of your devices are online."
             return
         }
-        if by != "subscription", !device.agents.contains(harness) {
-            step = .installing(by: by)
+        if method != .subscription, !device.agents.contains(harness) {
+            step = .installing(method)
             Task {
                 do {
                     try await gateway.ask(["ask": "install_agent", "device": device.id, "harness": harness])
@@ -1163,16 +1165,16 @@ struct AddProfileSheet: View {
             }
             return
         }
-        beginAfterInstall(by: by)
+        beginAfterInstall(method)
     }
 
-    private func beginAfterInstall(by: String) {
-        switch by {
-        case "subscription": startOAuth()
-        case "plan": startChatGpt()
-        case "key": step = .key
-        case "cloud": step = .cloud
-        default: break
+    private func beginAfterInstall(_ method: SignInMethod) {
+        switch method {
+        case .subscription: startOAuth()
+        case .plan: startChatGpt()
+        case .key: step = .key
+        case .cloud: step = .cloud
+        case .provider, .providerOauth: break
         }
     }
 

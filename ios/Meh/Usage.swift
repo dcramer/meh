@@ -1,24 +1,16 @@
 import SwiftUI
 
-struct Usage: Codable, Sendable {
-    struct Profile: Codable, Identifiable, Sendable {
+struct Usage: Decodable, Sendable {
+    struct Profile: Decodable, Identifiable, Sendable {
         let id: String
         let name: String
         let account: String
         let icon: String
         let left: String
-        let windows: [Window]
+        let windows: [LimitWindow]
         let note: String?
         let says: String
         let days: [Day]
-    }
-
-    struct Window: Codable, Equatable, Sendable {
-        let name: String
-        let left: Double?
-        let saysLeft: String?
-        let low: Bool
-        let resets: String
     }
 
     struct Day: Codable, Sendable {
@@ -50,7 +42,7 @@ struct ProfileHead: View {
 }
 
 struct Meters: View {
-    let windows: [Usage.Window]
+    let windows: [LimitWindow]
     @Environment(\.textScale) private var scale
 
     var body: some View {
@@ -64,7 +56,7 @@ struct Meters: View {
 }
 
 struct LimitMeter: View {
-    let window: Usage.Window
+    let window: LimitWindow
     @Environment(\.look) private var look
 
     private var left: String? { window.saysLeft ?? window.left.map { "\(Int($0.rounded()))% left" } }

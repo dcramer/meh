@@ -35,7 +35,7 @@ internal enum class SignInStep { Choose, Installing, Checking, Agent, ChatGpt, K
 internal class ProfileSessions : ViewModel() {
     private val sessions = mutableMapOf<String, SignIn>()
 
-    internal fun session(id: String, gateway: Gateway, existing: JSONObject?, device: String?, habitat: String?) =
+    internal fun session(id: String, gateway: Gateway, existing: ProfileInfo?, device: String?, habitat: String?) =
         sessions.getOrPut(id) { SignIn(gateway, existing, device, habitat, viewModelScope) }
 
     fun close(id: String) {
@@ -45,45 +45,45 @@ internal class ProfileSessions : ViewModel() {
 
 internal class SignIn(
     val gateway: Gateway,
-    val existing: JSONObject?,
+    val existing: ProfileInfo?,
     initialDevice: String?,
     private val habitat: String?,
     private val scope: CoroutineScope
 ) {
     private var active: Job? = null
     var added by mutableStateOf<String?>(null)
-    val agents get() = gateway.state.rows("agent_choices")
+    val agents get() = gateway.view.agentChoices
     val workers get() = gateway.onlineWorkers
     var deviceId by mutableStateOf(initialDevice ?: workers.firstOrNull()?.id.orEmpty())
-    val ways get() = gateway.state.optJSONObject("ways_to_pay") ?: JSONObject()
-    var harness by mutableStateOf(existing?.str("harness").orEmpty())
-    private var picked by mutableStateOf(existing?.str("provider")?.ifEmpty { null })
-    var pickedOAuth by mutableStateOf<JSONObject?>(null)
+    val billingOptions get() = gateway.view.billingOptions
+    var harness by mutableStateOf(existing?.harness.orEmpty())
+    private var picked by mutableStateOf(existing?.provider)
+    var pickedOAuth by mutableStateOf<OAuthProviderChoice?>(null)
     var providerOAuthStarted by mutableStateOf(false)
-    val from get() = ways.rows("keys").find { if (picked == null) it.str("harness") == harness else it.str("id") == picked }
+    val from get() = billingOptions.keys.find { if (picked == null) it.harness == harness else it.id == picked }
     var addedKey by mutableStateOf<String?>(null)
-    val newProfile get() = addedKey?.let { id -> gateway.state.rows("profiles").find { id in it.strings("same") } }
-    var group by mutableStateOf(existing?.str("group").orEmpty())
-    var method by mutableStateOf(existing?.str("sign_in_method").orEmpty())
+    val newProfile get() = addedKey?.let { id -> gateway.view.profiles.find { id in it.same } }
+    var group by mutableStateOf(existing?.group.orEmpty())
+    var method by mutableStateOf(existing?.signInMethod)
     var step by mutableStateOf(SignInStep.Choose)
     var reply by mutableStateOf(JSONObject())
     var busy by mutableStateOf(false)
     var trouble by mutableStateOf<String?>(null)
     val device get() = workers.find { it.id == deviceId }
-    val agent get() = agents.find { it.str("harness") == harness }
+    val agent get() = agents.find { it.harness == harness }
     val agentStage get() = gateway.agentSignIn?.str("stage") ?: "starting"
-    private val installing get() = "Installing ${agent?.str("name") ?: "agent"}"
+    private val installing get() = "Installing ${agent?.name ?: "agent"}"
     val title get() = when (step) {
-        SignInStep.Choose -> if (existing == null) "Add profile" else "Sign in to ${existing.str("name")}"
+        SignInStep.Choose -> if (existing == null) "Add profile" else "Sign in to ${existing.name}"
         SignInStep.Installing -> installing
         SignInStep.Checking -> "Checking sign-in"
         SignInStep.Agent -> if (agentStage == "installing") installing else "Sign in on ${device?.name ?: "device"}"
         SignInStep.ChatGpt -> "Sign in to ChatGPT"
         SignInStep.Keys -> "Add an API key"
         SignInStep.Key, SignInStep.Provider ->
-            if (existing == null) from?.str("title").orEmpty() else "Replace key for ${existing.str("name")}"
+            if (existing == null) from?.title.orEmpty() else "Replace key for ${existing.name}"
         SignInStep.ProviderOAuth ->
-            "Sign in to ${pickedOAuth?.str("name") ?: existing?.str("name") ?: "provider"}"
+            "Sign in to ${pickedOAuth?.name ?: existing?.name ?: "provider"}"
         SignInStep.Models -> ""
         SignInStep.Cloud -> "Use a Google Cloud project"
     }
@@ -97,7 +97,7 @@ internal class SignIn(
         }
         pickedOAuth = null
         step = SignInStep.Choose
-        method = ""
+        method = null
         trouble = null
         reply = JSONObject()
     }
@@ -110,28 +110,29 @@ internal class SignIn(
         step = SignInStep.Keys
     }
 
-    fun pick(way: JSONObject) {
+    fun pick(plan: PlanChoice) {
         picked = null
-        harness = way.str("harness")
-        method = way.str("by")
+        harness = plan.harness
+        method = plan.method
     }
 
-    fun pickOAuthProvider(provider: JSONObject) {
+    fun pickOAuthProvider(provider: OAuthProviderChoice) {
         trouble = null
         pickedOAuth = provider
         providerOAuthStarted = false
         step = SignInStep.ProviderOAuth
     }
 
-    fun pickFrom(key: JSONObject) {
+    fun pickFrom(key: KeyChoice) {
         trouble = null
-        picked = key.str("id")
-        if (key.isNull("harness")) {
+        picked = key.id
+        val maker = key.harness
+        if (maker == null) {
             step = SignInStep.Provider
             return
         }
-        harness = key.str("harness")
-        method = "key"
+        harness = maker
+        method = SignInMethod.Key
     }
 
     suspend fun attempt(block: suspend () -> Unit) {
@@ -147,19 +148,19 @@ internal class SignIn(
     }
 
     fun startOnce() {
-        if (active == null && method.isNotEmpty()) {
+        if (active == null && method != null) {
             active = scope.launch(start = CoroutineStart.LAZY) { attempt { start() } }
             active?.start()
         }
     }
 
     private suspend fun start() {
-        if (method == "provider_oauth") {
+        if (method == SignInMethod.ProviderOauth) {
             step = SignInStep.ProviderOAuth
             startProviderOAuth(null, emptySet())
             return
         }
-        if (method == "provider") {
+        if (method == SignInMethod.Provider) {
             step = SignInStep.Provider
             return
         }
@@ -169,7 +170,7 @@ internal class SignIn(
             trouble = "None of your devices are online."
             return
         }
-        if (method != "subscription" && harness !in selected.agents) {
+        if (method != SignInMethod.Subscription && harness !in selected.agents) {
             step = SignInStep.Installing
             if (harness !in selected.installingAgents) {
                 gateway.request(json("ask" to "install_agent", "device" to deviceId, "harness" to harness))
@@ -178,27 +179,28 @@ internal class SignIn(
             snapshotFlow { device }.first { current ->
                 if (current == null || harness in current.agents) return@first true
                 val running = harness in current.installingAgents
-                check(!installing || running) { "Couldn't install ${agent?.str("name") ?: "the agent"}." }
+                check(!installing || running) { "Couldn't install ${agent?.name ?: "the agent"}." }
                 installing = running
                 false
             }
             check(device != null) { "${selected.name} is offline." }
         }
         when (method) {
-            "subscription" -> subscription()
-            "plan" -> {
+            SignInMethod.Subscription -> subscription()
+            SignInMethod.Plan -> {
                 gateway.callback = null
                 step = SignInStep.Checking
-                reply = gateway.request(json("ask" to "start_chat_gpt_sign_in", "profile" to existing?.str("id"))) as JSONObject
+                reply = gateway.request(json("ask" to "start_chat_gpt_sign_in", "profile" to existing?.id)) as JSONObject
                 step = SignInStep.ChatGpt
             }
-            "key" -> step = SignInStep.Key
-            "cloud" -> step = SignInStep.Cloud
+            SignInMethod.Key -> step = SignInStep.Key
+            SignInMethod.Cloud -> step = SignInStep.Cloud
+            SignInMethod.Provider, SignInMethod.ProviderOauth, null -> {}
         }
     }
 
     suspend fun submit(kind: String, vararg values: Pair<String, Any?>) {
-        val asked = json("ask" to kind, "profile" to existing?.str("id"), "group" to group.ifBlank { null }, *values)
+        val asked = json("ask" to kind, "profile" to existing?.id, "group" to group.ifBlank { null }, *values)
         val result = gateway.request(asked) as JSONObject
         added = result.getString("profile")
     }
@@ -209,7 +211,7 @@ internal class SignIn(
     }
 
     private suspend fun startProviderOAuth(name: String?, agents: Set<String>) {
-        val provider = existing?.str("provider") ?: pickedOAuth?.str("id") ?: return
+        val provider = existing?.provider ?: pickedOAuth?.id ?: return
         gateway.providerSignIn = null
         trouble = null
         providerOAuthStarted = true
@@ -218,8 +220,8 @@ internal class SignIn(
             val asked = json(
                 "ask" to "start_provider_sign_in",
                 "provider" to provider,
-                "profile" to existing?.str("id"),
-                "key" to existing?.str("key")?.ifEmpty { null },
+                "profile" to existing?.id,
+                "key" to existing?.key,
                 "group" to group.ifBlank { null },
                 "name" to if (existing == null) name?.trim()?.ifEmpty { null } else null,
                 "agents" to if (existing == null) agents else emptySet<String>(),
@@ -246,9 +248,9 @@ internal class SignIn(
 
     suspend fun submitProvider(key: String, name: String, agents: Set<String>) {
         val asked = json(
-            "ask" to "add_provider_profile", "provider" to (existing?.str("provider") ?: from?.str("id")),
+            "ask" to "add_provider_profile", "provider" to (existing?.provider ?: from?.id),
             "key" to key.trim(), "name" to name.trim().ifEmpty { null }, "agents" to agents,
-            "profile" to existing?.str("id"), "group" to group.ifBlank { null }
+            "profile" to existing?.id, "group" to group.ifBlank { null }
         )
         val profile = (gateway.request(asked) as JSONObject).getString("profile")
         if (existing != null) {
@@ -290,7 +292,7 @@ internal class SignIn(
         try {
             gateway.request(json(
                 "ask" to "start_agent_sign_in", "device" to deviceId, "harness" to harness,
-                "profile" to existing?.str("id"), "group" to group.ifBlank { null }, "habitat" to habitat
+                "profile" to existing?.id, "group" to group.ifBlank { null }, "habitat" to habitat
             ))
             step = SignInStep.Agent
             val ended = snapshotFlow { gateway.agentSignIn }.filterNotNull().first { its ->
@@ -310,7 +312,7 @@ internal class SignIn(
 @Composable
 fun AddProfileSheet(
     gateway: Gateway,
-    existing: JSONObject? = null,
+    existing: ProfileInfo? = null,
     initialDevice: String? = null,
     dismiss: () -> Unit,
     done: (String) -> Unit = {},
@@ -319,7 +321,7 @@ fun AddProfileSheet(
     val look = LocalLook.current
     val activity = LocalActivity.current as ComponentActivity
     val sessions = remember(activity) { ViewModelProvider(activity)[ProfileSessions::class.java] }
-    val id = rememberSaveable(gateway.you, existing?.str("id"), initialDevice) { UUID.randomUUID().toString() }
+    val id = rememberSaveable(gateway.you, existing?.id, initialDevice) { UUID.randomUUID().toString() }
     val signIn = remember(id) { sessions.session(id, gateway, existing, initialDevice, habitat) }
     DisposableEffect(id) {
         onDispose {
@@ -351,7 +353,7 @@ fun AddProfileSheet(
         if (signIn.step == SignInStep.Models) {
             val profile = signIn.newProfile
             if (profile == null) Box(Modifier.padding(16.dp)) { Waiting("Loading models") }
-            else ModelsPage(gateway, profile.str("key"), profile.str("name")) { signIn.added = profile.str("id") }
+            else ModelsPage(gateway, profile.key.orEmpty(), profile.name) { signIn.added = profile.id }
             return@Sheet
         }
         Row(Modifier.fillMaxWidth().height(Size.bar.grown), verticalAlignment = Alignment.CenterVertically) {
@@ -388,8 +390,8 @@ fun AddProfileSheet(
                     scope.launch { signIn.attempt { signIn.finishPlan(back) } }
                 }
                 SignInStep.Keys -> SettingsGroup {
-                    for (key in signIn.ways.rows("keys")) {
-                        Setting(key.str("name"), key.str("says"), leading = { Icon(key.str("icon"), color = look.code) }) {
+                    for (key in signIn.billingOptions.keys) {
+                        Setting(key.name, key.says, leading = { Icon(key.icon, color = look.code) }) {
                             signIn.pickFrom(key)
                         }
                     }
@@ -453,29 +455,29 @@ private fun ChooseSignIn(signIn: SignIn, foundAccount: (JSONObject) -> Unit) {
             }
         }
         val existing = signIn.existing
-        val plans = signIn.ways.rows("plans").filter { existing == null || it.str("harness") == existing.str("harness") }
-        val itsMakers = existing?.let { its -> signIn.ways.rows("keys").find { it.str("harness") == its.str("harness") } }
-        for (way in plans) {
-            Setting(way.str("name"), way.str("detail"), leading = { Icon(way.str("icon"), color = look.code) }) {
-                signIn.pick(way)
+        val plans = signIn.billingOptions.plans.filter { existing == null || it.harness == existing.harness }
+        val itsMakers = existing?.let { its -> signIn.billingOptions.keys.find { it.harness == its.harness } }
+        for (plan in plans) {
+            Setting(plan.name, plan.detail, leading = { Icon(plan.icon, color = look.code) }) {
+                signIn.pick(plan)
             }
         }
         if (existing == null) {
-            for (provider in signIn.ways.rows("oauth_providers")) {
-                Setting(provider.str("name"), "Sign in in your browser", leading = { Icon(provider.str("icon"), color = look.code) }) {
+            for (provider in signIn.billingOptions.oauthProviders) {
+                Setting(provider.name, "Sign in in your browser", leading = { Icon(provider.icon, color = look.code) }) {
                     signIn.pickOAuthProvider(provider)
                 }
             }
         }
         if (itsMakers != null) {
-            Setting("API key", itsMakers.str("name"), leading = { Icon("key", color = look.code) }) {
+            Setting("API key", itsMakers.name, leading = { Icon("key", color = look.code) }) {
                 signIn.pickFrom(itsMakers)
             }
-        } else if (existing == null && !signIn.ways.isNull("whose_keys")) {
-            Setting("API key", signIn.ways.str("whose_keys"), leading = { Icon("key", color = look.code) }) { signIn.pickKey() }
+        } else if (existing == null && signIn.billingOptions.keyNames != null) {
+            Setting("API key", signIn.billingOptions.keyNames.orEmpty(), leading = { Icon("key", color = look.code) }) { signIn.pickKey() }
         }
     }
-    if (signIn.gateway.state.strings("groups").isNotEmpty()) {
+    if (signIn.gateway.view.groups.isNotEmpty()) {
         GroupPicker(signIn.gateway, signIn.group) { signIn.group = it.orEmpty() }
     }
 }
@@ -496,7 +498,7 @@ private fun OpenSignIn(gateway: Gateway, site: String, url: String) {
 
 @Composable
 private fun Installing(signIn: SignIn) = Waiting(
-    "Installing ${signIn.agent?.str("name")} on ${signIn.device?.name}. This can take a minute."
+    "Installing ${signIn.agent?.name} on ${signIn.device?.name}. This can take a minute."
 )
 
 @Composable
@@ -504,7 +506,7 @@ private fun AgentSignIn(signIn: SignIn) {
     val look = LocalLook.current
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val site = signIn.agent?.str("site_name") ?: "the provider"
+    val site = signIn.agent?.siteName ?: "the provider"
     val deviceCode = signIn.gateway.agentSignIn?.str("code").orEmpty()
     val url = signIn.gateway.agentSignIn?.str("url").orEmpty()
     when (signIn.agentStage) {
@@ -560,7 +562,7 @@ private fun BrowserSignIn(signIn: SignIn, site: String, url: String, submit: (St
 private fun KeySignIn(signIn: SignIn) {
     val scope = rememberCoroutineScope()
     var key by remember { mutableStateOf("") }
-    ProfileField("API key", signIn.from?.str("starts").orEmpty(), key, secret = true) { key = it }
+    ProfileField("API key", signIn.from?.starts.orEmpty(), key, secret = true) { key = it }
     Text(
         "Your gateway keeps it for all your devices. It can't be read back.",
         style = Type.note, color = LocalLook.current.quiet
@@ -580,20 +582,20 @@ private fun ProviderKey(signIn: SignIn) {
     val look = LocalLook.current
     val scope = rememberCoroutineScope()
     val from = signIn.from.takeIf { signIn.existing == null }
-    val all = from?.rows("agents").orEmpty()
+    val all = from?.agents.orEmpty()
     var name by remember { mutableStateOf("") }
     var key by remember { mutableStateOf("") }
-    var agents by remember { mutableStateOf(all.map { it.str("harness") }.toSet()) }
-    val needsAName = from?.bool("needs_a_name") == true
+    var agents by remember { mutableStateOf(all.map { it.harness }.toSet()) }
+    val needsAName = from?.needsAName == true
     if (needsAName) ProfileField("Name", "Such as Work", name) { name = it }
-    ProfileField("API key", signIn.from?.str("starts").orEmpty(), key, secret = true) { key = it }
+    ProfileField("API key", signIn.from?.starts.orEmpty(), key, secret = true) { key = it }
     val about = if (from == null) "Your agents use it from their next turn, and your gateway deletes the old one."
     else "Your gateway keeps it for all your devices. It can't be read back."
     Text(about, style = Type.note, color = look.quiet)
     if (from != null) RowGroup("Agents that may use it") {
         for (agent in all) {
-            val its = agent.str("harness")
-            AgentRow(agent, its in agents) { agents = if (its in agents) agents - its else agents + its }
+            val its = agent.harness
+            AgentRow(agent.icon, agent.name, its in agents) { agents = if (its in agents) agents - its else agents + its }
         }
     }
     val isReady = key.isNotBlank() && (from == null || agents.isNotEmpty()) && (!needsAName || name.isNotBlank())
@@ -608,7 +610,7 @@ private fun ProviderOAuthSignIn(signIn: SignIn) {
     val look = LocalLook.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val site = signIn.pickedOAuth?.str("name") ?: signIn.existing?.str("name") ?: "the provider"
+    val site = signIn.pickedOAuth?.name ?: signIn.existing?.name ?: "the provider"
     if (signIn.providerOAuthStarted) {
         val state = signIn.gateway.providerSignIn
         val stage = state?.str("stage") ?: "starting"
@@ -650,25 +652,25 @@ private fun ProviderOAuthSignIn(signIn: SignIn) {
         return
     }
     val choice = signIn.pickedOAuth ?: return
-    val all = choice.rows("agents")
+    val all = choice.agents
     var name by remember(choice) { mutableStateOf("") }
-    var agents by remember(choice) { mutableStateOf(all.map { it.str("harness") }.toSet()) }
-    val needsAName = choice.bool("needs_a_name")
+    var agents by remember(choice) { mutableStateOf(all.map { it.harness }.toSet()) }
+    val needsAName = choice.needsAName
     if (needsAName) ProfileField("Name", "Such as Work", name) { name = it }
     Text(
-        "Sign in to ${choice.str("name")} in your browser. Your gateway keeps the sign-in for all your devices.",
+        "Sign in to ${choice.name} in your browser. Your gateway keeps the sign-in for all your devices.",
         style = Type.reading, color = look.quiet
     )
     RowGroup("Agents that may use it") {
         for (agent in all) {
-            val its = agent.str("harness")
-            AgentRow(agent, its in agents) { agents = if (its in agents) agents - its else agents + its }
+            val its = agent.harness
+            AgentRow(agent.icon, agent.name, its in agents) { agents = if (its in agents) agents - its else agents + its }
         }
     }
     val isReady = agents.isNotEmpty() && (!needsAName || name.isNotBlank())
     SubmitButton("Sign in", isReady) { signIn.launchProviderOAuth(name, agents) }
-    if (choice.bool("allows_key")) {
-        val keyChoice = signIn.ways.rows("keys").find { it.str("id") == choice.str("id") }
+    if (choice.allowsKey) {
+        val keyChoice = signIn.billingOptions.keys.find { it.id == choice.id }
         if (keyChoice != null) {
             PlainButton("Use an API key instead") { signIn.pickFrom(keyChoice) }
         }

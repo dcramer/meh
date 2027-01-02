@@ -209,7 +209,7 @@ private fun Greeting(gateway: Gateway, choosing: Choosing, column: ReadingColumn
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                val scene = gateway.state.str("illustration")
+                val scene = gateway.view.illustration
                 if (scene.isNotEmpty()) {
                     val assets = LocalContext.current.assets
                     val theme = if (look.isDark) "dark" else "light"
@@ -219,7 +219,7 @@ private fun Greeting(gateway: Gateway, choosing: Choosing, column: ReadingColumn
                     Image(drawing, null, Modifier.size(228.dp, 93.dp), colorFilter = ColorFilter.tint(look.text))
                 }
                 Text(
-                    gateway.state.str("greeting"), Modifier.semantics { heading() },
+                    gateway.view.greeting, Modifier.semantics { heading() },
                     style = Type.greeting, color = look.text, textAlign = TextAlign.Center
                 )
             }

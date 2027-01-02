@@ -1,13 +1,13 @@
 import SwiftUI
 
-struct SkillChoice: Codable, Sendable {
+struct SkillChoice: Decodable, Sendable {
     let name: String
     let about: String
     let from: String
     let icon: String?
     let written: String
     let isTyped: Bool
-    let review: SkillToReview?
+    let review: ReviewableSkill?
 
     private var standing: String {
         guard let review else { return "" }
@@ -19,15 +19,7 @@ struct SkillChoice: Codable, Sendable {
     }
 }
 
-struct SkillToReview: Codable, Equatable, Sendable {
-    let from: String
-    let id: String
-    let name: String
-    let source: String
-    let hasChanged: Bool
-    let isOn: Bool?
-    let takesAll: Bool?
-
+extension ReviewableSkill {
     var asked: [String: Any] {
         [
             "from": from,
@@ -35,8 +27,8 @@ struct SkillToReview: Codable, Equatable, Sendable {
             "name": name,
             "source": source,
             "has_changed": hasChanged,
-            "is_on": isOn ?? false,
-            "takes_all": takesAll ?? false,
+            "is_on": isOn,
+            "takes_all": takesAll,
         ]
     }
 }
@@ -46,7 +38,7 @@ struct CommandUsage: Codable, Sendable {
     let about: String
 }
 
-struct SkillMenu: Codable, Sendable {
+struct SkillMenu: Decodable, Sendable {
     let start: Int
     let end: Int
     let usage: CommandUsage?
@@ -91,7 +83,7 @@ final class SkillPicker {
 
     struct Reviewing: Identifiable {
         let id = UUID()
-        let skill: SkillToReview
+        let skill: ReviewableSkill
         fileprivate let written: Written
     }
 

@@ -17,26 +17,25 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlin.math.PI
-import org.json.JSONObject
 
 private const val OPEN = 0.28f
 private const val DASHES = 8
 
 @Composable
-internal fun BellUpdate(mark: String) {
+internal fun BellUpdate(mark: UpdateMark) {
     val color = LocalLook.current.text
-    val angle = spinAngle(mark == "turning", 1600L)
+    val angle = spinAngle(mark == UpdateMark.Turning, 1600L)
     Canvas(Modifier.size(8.dp)) {
         val line = Stroke(2.dp.toPx())
         drawCircle(color.copy(alpha = 0.3f), style = line)
-        if (mark == "turning") drawArc(color, angle() - 90, 90f, false, style = line)
+        if (mark == UpdateMark.Turning) drawArc(color, angle() - 90, 90f, false, style = line)
     }
 }
 
 @Composable
-private fun UpdateRing(stage: String, share: Float?) {
+private fun UpdateRing(stage: UpdateStage, share: Float?) {
     val look = LocalLook.current
-    val waits = stage == "waiting"
+    val waits = stage == UpdateStage.Waiting
     val color = if (waits) look.faint else look.quiet
     val angle = spinAngle(!waits && share == null, 1600L)
     Canvas(Modifier.size(Size.icon)) {
@@ -63,33 +62,33 @@ private fun UpdateRing(stage: String, share: Float?) {
 }
 
 @Composable
-internal fun UpdateRow(update: JSONObject) {
+internal fun UpdateRow(update: UpdateLine) {
     val look = LocalLook.current
-    val stage = update.str("stage")
+    val stage = update.stage
     Row(
         Modifier.fillMaxWidth().heightIn(min = Size.row)
-            .clearAndSetSemantics { contentDescription = update.str("aloud") },
+            .clearAndSetSemantics { contentDescription = update.aloud },
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(update.str("logo"), color = look.quiet)
+        Icon(update.logo, color = look.quiet)
         SharesItsRoom(Modifier.weight(1f), atTheEnd = true) {
-            NameAndVersion(update, "name", look.text)
-            Text(update.str("status"), style = Type.note, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            NameAndVersion(update.name, update.version, look.text)
+            Text(update.status, style = Type.note, color = look.quiet, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (stage == "done") Icon("circle-check", color = look.quiet)
-        else UpdateRing(stage, if (update.isNull("share")) null else update.getDouble("share").toFloat())
+        if (stage == UpdateStage.Done) Icon("circle-check", color = look.quiet)
+        else UpdateRing(stage, update.share?.toFloat())
     }
 }
 
 @Composable
-internal fun NameAndVersion(its: JSONObject, name: String, color: Color) {
+internal fun NameAndVersion(name: String, version: String?, color: Color) {
     Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         Text(
-            its.str(name), Modifier.weight(1f, fill = false).alignByBaseline(), style = Type.control, color = color,
+            name, Modifier.weight(1f, fill = false).alignByBaseline(), style = Type.control, color = color,
             maxLines = 1, overflow = TextOverflow.Ellipsis
         )
-        if (!its.isNull("version")) Text(
-            its.str("version"), Modifier.alignByBaseline(), style = Type.note, color = LocalLook.current.quiet, maxLines = 1
+        if (version != null) Text(
+            version, Modifier.alignByBaseline(), style = Type.note, color = LocalLook.current.quiet, maxLines = 1
         )
     }
 }

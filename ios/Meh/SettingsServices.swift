@@ -1,151 +1,20 @@
 import SwiftUI
 
-struct SettingsSummary: Codable, Equatable, Sendable {
-    let notifyFinished: Bool
-    let devicesNeedsYou: Bool
-    let profilesNeedsYou: Bool
-    let connectorsNeedsYou: Bool
-    let skillsNeedsYou: Bool
-    let skillsSay: String
-    let extensionsNeedsYou: Bool
-    let searchDevices: Bool
-    let searchProfiles: Bool
-    let searchConnectors: Bool
-    let searchSkills: Bool
-    let searchExtensions: Bool
-
+extension SettingsSummary {
     static let empty = SettingsSummary(
-        notifyFinished: true,
-        devicesNeedsYou: false,
-        profilesNeedsYou: false,
         connectorsNeedsYou: false,
-        skillsNeedsYou: false,
-        skillsSay: "",
+        devicesNeedsYou: false,
         extensionsNeedsYou: false,
-        searchDevices: false,
-        searchProfiles: false,
+        notifyFinished: true,
+        profilesNeedsYou: false,
         searchConnectors: false,
+        searchDevices: false,
+        searchExtensions: false,
+        searchProfiles: false,
         searchSkills: false,
-        searchExtensions: false
+        skillsNeedsYou: false,
+        skillsSay: ""
     )
-}
-
-struct ServiceAccount: Codable, Equatable, Sendable {
-    let owner: String
-    let words: String
-    let about: String
-    let needsYou: Bool
-    let main: ServiceAct?
-    let more: [ServiceAct]
-    let doing: String?
-    let isChecking: Bool
-    let desktopNote: String?
-    let inBrowser: Bool
-}
-
-struct LinkedSkills: Codable, Equatable, Sendable {
-    let id: String
-    let howMany: String
-    let needsYou: Bool
-}
-
-struct ConnectorInfo: Codable, Identifiable, Equatable, Sendable {
-    let id: String
-    let owner: String
-    let name: String
-    let icon: String
-    let host: String?
-    let address: String
-    let isOnTheDevice: Bool
-    let subtitle: String
-    let onlyFor: String?
-    let usedIn: String?
-    let mark: RowState?
-    let needsYou: Bool
-    let account: ServiceAccount
-    let problems: [String]
-    let skills: LinkedSkills?
-    let aloud: String
-}
-
-struct SkillSourceOwner: Codable, Equatable, Sendable {
-    let kind: String
-    let id: String
-    let label: String
-}
-
-struct SkillSourceSkill: Codable, Identifiable, Equatable, Sendable {
-    let id: String
-    let name: String
-    let about: String
-    let says: String?
-    let sum: String?
-    let isOn: Bool
-    let isDownloading: Bool
-    let needsReview: Bool
-    let canToggle: Bool
-    let cantUse: Bool
-    let review: SkillToReview?
-}
-
-struct SkillSourceInfo: Codable, Identifiable, Equatable, Sendable {
-    let id: String
-    let name: String
-    let icon: String
-    let onlyFor: String?
-    let detail: String
-    let isLoud: Bool
-    let howMany: String
-    let onCount: Int
-    let needsYou: Bool
-    let isReading: Bool
-    let trouble: String?
-    let checked: String?
-    let hasMore: Bool
-    let takesAll: Bool
-    let search: Bool
-    let owner: SkillSourceOwner?
-    let skills: [SkillSourceSkill]
-    let aloud: String
-}
-
-struct ExtensionProfileRef: Codable, Identifiable, Equatable, Sendable {
-    let id: String
-    let name: String
-}
-
-struct ExtensionPageRef: Codable, Identifiable, Equatable, Sendable {
-    let extensionId: String
-    let page: String?
-    let name: String
-    let icon: String
-
-    var id: String { "\(extensionId)/\(page ?? "")" }
-
-    private enum CodingKeys: String, CodingKey {
-        case extensionId = "extension", page, name, icon
-    }
-}
-
-struct ExtensionInfo: Codable, Identifiable, Equatable, Sendable {
-    let id: String
-    let owner: String
-    let name: String
-    let icon: String
-    let kind: String
-    let isExperimental: Bool
-    let host: String?
-    let subtitle: String
-    let usedIn: String?
-    let mark: RowState?
-    let needsYou: Bool
-    let account: ServiceAccount?
-    let setupNote: String?
-    let problems: [String]
-    let profiles: [ExtensionProfileRef]
-    let pages: [ExtensionPageRef]
-    let skills: LinkedSkills?
-    let aloud: String
 }
 
 struct ConnectorsScreen: View {
@@ -423,7 +292,7 @@ struct SkillSourceScreen: View {
     let openConnector: (String) -> Void
     let openExtension: (String) -> Void
     @State private var typed = ""
-    @State private var reviewing: SkillToReview?
+    @State private var reviewing: ReviewableSkill?
     @State private var confirmingOff: SkillSourceSkill?
     @State private var busyIds: Set<String> = []
     @State private var trouble: String?
@@ -526,10 +395,10 @@ struct SkillSourceScreen: View {
                         if let owner = source.owner {
                             VStack(spacing: 1) {
                                 HubRow(
-                                    icon: owner.kind == "connector" ? Icons.connector : Icons.extensions,
+                                    icon: owner.kind == .connector ? Icons.connector : Icons.extensions,
                                     title: owner.label
                                 ) {
-                                    if owner.kind == "connector" {
+                                    if owner.kind == .connector {
                                         openConnector(owner.id)
                                     } else {
                                         openExtension(owner.id)
@@ -597,7 +466,7 @@ struct SkillSourceScreen: View {
 }
 
 private struct ReviewingItem: Identifiable {
-    let skill: SkillToReview
+    let skill: ReviewableSkill
     var id: String { "\(skill.from):\(skill.id)" }
 }
 
@@ -904,7 +773,7 @@ private struct ServiceAccountCard: View {
                             } else if let doing = account.doing {
                                 waiting(doing)
                             } else if let main = account.main {
-                                PlainButton(words: main.words) { gateway.act(main, on: account.owner) }
+                                PlainButton(words: main.label) { gateway.act(main.action, on: account.owner) }
                             }
                         }
                     }

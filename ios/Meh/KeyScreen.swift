@@ -1,30 +1,5 @@
 import SwiftUI
 
-struct WaysToPay: Codable, Equatable, Sendable {
-    let plans: [PlanChoice]
-    let oauthProviders: [OAuthProviderChoice]?
-    let whoseKeys: String?
-    let keys: [KeyChoice]
-}
-
-struct OAuthProviderChoice: Codable, Identifiable, Equatable, Sendable {
-    let id: String
-    let name: String
-    let icon: String
-    let needsAName: Bool
-    let allowsKey: Bool
-    let says: String
-    let agents: [KeyAgent]
-}
-
-struct PlanChoice: Codable, Equatable, Sendable {
-    let harness: String
-    let icon: String
-    let by: String
-    let name: String
-    let detail: String
-}
-
 struct KeyAgent: Codable, Identifiable, Equatable, Sendable {
     let harness: String
     let name: String
@@ -33,18 +8,6 @@ struct KeyAgent: Codable, Identifiable, Equatable, Sendable {
     let isOn: Bool?
     let isTurnedOff: Bool?
     var id: String { harness }
-}
-
-struct KeyChoice: Codable, Identifiable, Equatable, Sendable {
-    let id: String
-    let harness: String?
-    let name: String
-    let title: String
-    let icon: String
-    let starts: String
-    let needsAName: Bool
-    let says: String
-    let agents: [KeyAgent]
 }
 
 struct KeyModel: Codable, Identifiable, Equatable, Sendable {
@@ -75,12 +38,7 @@ struct KeyModels: Codable, Equatable, Sendable {
     let families: [ModelFamily]
 }
 
-struct ProfileLimits: Codable, Equatable, Sendable {
-    let windows: [Usage.Window]
-    let note: String?
-}
-
-struct KeyPage: Codable, Equatable, Sendable {
+struct KeyPage: Decodable, Equatable, Sendable {
     let key: String
     let credit: String?
     let addCredit: String?
@@ -144,7 +102,9 @@ struct KeySections: View {
                 RowGroup(title: "Agents that may use it") {
                     ForEach(page.agents) { agent in
                         let isOn = agent.isOn ?? false
-                        AgentRow(agent: agent, isOn: isOn) { turn(agent.harness, on: !isOn) }
+                        AgentRow(
+                            icon: agent.icon, name: agent.name, detail: agent.detail, isTurnedOff: agent.isTurnedOff == true, isOn: isOn
+                        ) { turn(agent.harness, on: !isOn) }
                     }
                 }
                 Button {
@@ -220,7 +180,10 @@ struct LimitsGroup: View {
 }
 
 struct AgentRow: View {
-    let agent: KeyAgent
+    let icon: String
+    let name: String
+    var detail: String?
+    var isTurnedOff = false
     let isOn: Bool
     let turn: () -> Void
     @Environment(\.look) private var look
@@ -229,14 +192,14 @@ struct AgentRow: View {
         Button(action: turn) {
             Panel {
                 HStack(spacing: 14) {
-                    Icon(name: agent.icon)
+                    Icon(name: icon)
                         .foregroundStyle(look.code)
                         .frame(width: 24)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(agent.name)
+                        Text(name)
                             .font(.sans(Size.control, .semibold))
                             .foregroundStyle(look.text)
-                        if let detail = agent.detail {
+                        if let detail {
                             Text(detail)
                                 .font(.control)
                                 .foregroundStyle(look.quiet)
@@ -246,15 +209,15 @@ struct AgentRow: View {
                     Spacer(minLength: 0)
                     Switch(isOn: isOn)
                 }
-                .opacity(agent.isTurnedOff == true ? 0.5 : 1)
+                .opacity(isTurnedOff ? 0.5 : 1)
             }
         }
         .buttonStyle(Press())
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isToggle)
         .accessibilityValue(isOn ? "On" : "Off")
-        .named(agent.name)
-        .disabled(agent.isTurnedOff == true)
+        .named(name)
+        .disabled(isTurnedOff)
     }
 }
 

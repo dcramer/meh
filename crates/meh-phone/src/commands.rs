@@ -7,7 +7,6 @@ use crate::{
         overview::Listing,
     },
     profiles::create,
-    services::ServiceAct,
     sign_ins::{BackFromChatGpt, ToAnAgent},
     skills,
     spaces::SpaceFormUpdate,
@@ -22,6 +21,7 @@ use meh_link::{
     shared::{SkillOrigin, ToolOwner},
     trust_alert::TrustAlert,
 };
+use meh_phone_api::ServiceAction;
 use meh_proto::{
     extension::{ExtensionId, PageId},
     id::{
@@ -512,7 +512,7 @@ pub enum Ask {
     },
     ActOnService {
         owner: ToolOwner,
-        act: ServiceAct,
+        act: ServiceAction,
     },
     LookAtService {
         #[serde(default)]

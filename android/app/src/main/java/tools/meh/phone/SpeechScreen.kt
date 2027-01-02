@@ -14,7 +14,7 @@ import org.json.JSONObject
 @Composable
 fun SpeechScreen(gateway: Gateway, back: () -> Unit, openWords: () -> Unit) {
     val device = deviceKind()
-    val words = gateway.state.rows("words")
+    val words = gateway.view.words
     SettingsPage("Speech to text", back, spacing = 24.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SettingsGroup {

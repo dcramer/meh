@@ -17,76 +17,102 @@ use meh_client::{
     now_ms,
     sidebar::Showing,
     spaces,
+    webview_outbound::ConversationView,
 };
 use meh_link::{
-    api::{Index, Scope, automations::RunStatus},
+    api::{
+        Index, Scope,
+        automations::{AutomationFinding, RunStatus},
+    },
     placement,
     shared::ToolOwner,
 };
-use meh_phone_api::{LastOpen, PhoneView, ProjectInfo};
+use meh_phone_api::{
+    AutomationFindingLine, ConversationView as ApiConversationView, LastOpen, NotificationDay,
+    NotificationHistory, NotificationLine, PhoneView, ProjectInfo, SecurityEntry, SpeechWord,
+    UpdateLine, UpdateMark, UpdateStage,
+};
 use meh_proto::id::{DeviceId, ProjectId};
-use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-const WHAT_MANAGES: [&str; 4] = ["act", "button", "sign_in", "sign_in_button"];
-const IF_IT_MANAGES: [&str; 2] = ["can_sign_in", "can_sign_in_again"];
-
-fn only_to_read(shown: Value) -> Value {
-    match shown {
-        Value::Array(all) => all.into_iter().map(only_to_read).collect(),
-        Value::Object(its) => {
-            let its = its.into_iter().map(|(name, value)| {
-                let value = match &*name {
-                    name if WHAT_MANAGES.contains(&name) => Value::Null,
-                    name if IF_IT_MANAGES.contains(&name) => json!(false),
-                    _ => only_to_read(value),
-                };
-                (name, value)
-            });
-            Value::Object(its.collect())
-        }
-        shown => shown,
+fn notification_line(index: &Index, line: Line) -> NotificationLine {
+    NotificationLine {
+        logo: line.logo.as_ref().map(|logo| todos::drawing(index, logo)),
+        is_unread: line.is_unread(),
+        takes_a_click: line.takes_a_click(),
+        aloud: line.aloud(),
+        id: line.id,
+        thread: line.thread,
+        title: line.title,
+        version: line.version,
+        within: line.within,
+        words: line.words,
+        detail: line.detail,
+        icon: line.icon.to_owned(),
+        tone: line.tone,
+        age: line.when,
+        state: line.state,
+        can_read: line.can_read,
+        can_put_back: line.can_put_back,
+        can_restore: line.can_restore,
+        security: line.security.map(security_entry),
     }
 }
 
-fn lines(index: &Index, all: Vec<Line>) -> Vec<Value> {
-    let said = all.into_iter().map(|line| {
-        let mut said = json!(line);
-        let logo = line.logo.as_ref();
-        said["logo"] = json!(logo.map(|logo| crate::todos::drawing(index, logo)));
-        said["is_unread"] = json!(line.is_unread());
-        said["aloud"] = json!(line.aloud());
-        said["takes_a_click"] = json!(line.takes_a_click());
-        said["in_short"] = json!(line.security.as_ref().and_then(Security::in_short));
-        said
-    });
-    said.collect()
+fn security_entry(its: Security) -> SecurityEntry {
+    SecurityEntry {
+        summary: its.in_short(),
+        thread: its.thread,
+        proof: todos::proof_rows(its.proof),
+        has_more: its.has_more,
+    }
 }
 
-fn updates(index: &Index, rows: &[Row]) -> Vec<Value> {
-    let said = rows.iter().map(|row| {
-        json!({
-            "key": row.what.to_string(),
-            "logo": crate::todos::drawing(index, &row.logo),
-            "name": row.name,
-            "version": row.version,
-            "status": row.status(),
-            "aloud": row.aloud(),
-            "stage": match row.shows {
-                Shows::Ready | Shows::Waiting => "waiting",
-                Shows::Sending(_) | Shows::Restarting | Shows::Proving => "going",
-                Shows::Updated => "done",
-            },
-            "share": row.percent().map(|percent| f64::from(percent) / 100.),
-        })
-    });
-    said.collect()
+fn update_line(index: &Index, row: &Row) -> UpdateLine {
+    UpdateLine {
+        key: row.what.to_string(),
+        logo: todos::drawing(index, &row.logo),
+        name: row.name.clone(),
+        version: row.version.clone(),
+        status: row.status(),
+        aloud: row.aloud(),
+        stage: match row.shows {
+            Shows::Ready | Shows::Waiting => UpdateStage::Waiting,
+            Shows::Sending(_) | Shows::Restarting | Shows::Proving => UpdateStage::Going,
+            Shows::Updated => UpdateStage::Done,
+        },
+        share: row.percent().map(|percent| f64::from(percent) / 100.),
+    }
 }
 
-fn mark(mark: Mark) -> &'static str {
+fn update_mark(mark: Mark) -> UpdateMark {
     match mark {
-        Mark::Turning => "turning",
-        Mark::Waiting => "waiting",
+        Mark::Turning => UpdateMark::Turning,
+        Mark::Waiting => UpdateMark::Waiting,
+    }
+}
+
+fn automation_finding(
+    index: &Index,
+    finding: &AutomationFinding,
+    can_dismiss: bool,
+    now: u64,
+) -> AutomationFindingLine {
+    let summary = automations::finding_body(finding);
+    let owner_name = automations::owner_name(index, finding.owner);
+    let age = formatting::age(automations::finding_timestamp_ms(finding), now);
+    let aloud = [&*finding.automation_name, &*owner_name, &*summary, &*age];
+    let aloud = aloud.into_iter().filter(|part| !part.is_empty());
+    AutomationFindingLine {
+        id: finding.id,
+        automation_name: finding.automation_name.clone(),
+        thread: finding.thread_id,
+        is_error: finding.status.is_failure() || finding.status == RunStatus::SkippedDrift,
+        can_dismiss,
+        aloud: aloud.collect::<Vec<_>>().join(", "),
+        owner_name,
+        summary,
+        age,
     }
 }
 
@@ -103,7 +129,7 @@ pub struct Context<'a> {
     pub last: &'a Last,
 }
 
-pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
+pub fn build(board: &ClientState, ctx: &Context<'_>) -> PhoneView {
     let Context {
         own,
         showing,
@@ -140,10 +166,12 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
     let projects = projects.into_iter();
     let projects = projects.map(|(id, name)| ProjectInfo { id, name });
     let manages = own_may(Scope::Manage);
-    let profiles = profiles::list(index);
-    let groups = placement::groups(&index.state);
-    let agent_choices = profiles::agent_choices(&index.state);
-    let todos = todos::view(index, own, in_browser, history, now);
+    let profiles = profiles::list(index).into_iter();
+    let profiles: Vec<_> = match manages {
+        true => profiles.collect(),
+        false => profiles.map(profiles::read_only).collect(),
+    };
+    let todos = todos::view(index, own, manages, in_browser, history, now);
     let gateway = board.link.as_ref().map(|link| link.paired().gateway);
     let devices = crate::devices::view(
         index,
@@ -153,7 +181,10 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
         as_of.clone(),
         now,
     );
-    let conversation_view = last.conversation_view();
+    let conversation_view = match last.conversation_view() {
+        ConversationView::Transcript => ApiConversationView::Transcript,
+        ConversationView::Summary => ApiConversationView::Summary,
+    };
     let was_here = last.left().is_some() && board.knows_a_list();
     let last = was_here.then(|| {
         let thread = last.thread().filter(|its| {
@@ -166,40 +197,10 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
             is_covered: last.is_covered(),
         }
     });
-    let automation_findings: Vec<Value> = automations::all_findings(index)
+    let automation_findings: Vec<_> = automations::all_findings(index)
         .into_iter()
-        .map(|finding| {
-            let is_error = finding.status.is_failure() || finding.status == RunStatus::SkippedDrift;
-            let summary = automations::finding_body(finding);
-            let owner_name = automations::owner_name(index, finding.owner);
-            let when = formatting::age(automations::finding_timestamp_ms(finding), now);
-            let aloud = [
-                finding.automation_name.as_str(),
-                owner_name.as_str(),
-                summary.as_str(),
-                when.as_str(),
-            ]
-            .into_iter()
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(", ");
-            json!({
-                "id": finding.id,
-                "automation_id": finding.automation_id,
-                "automation_name": finding.automation_name,
-                "owner_name": owner_name,
-                "thread": finding.thread_id,
-                "is_error": is_error,
-                "status_label": automations::describe_run_status(finding.status),
-                "summary": summary,
-                "when": when,
-                "can_dismiss": can_operate,
-                "aloud": aloud,
-            })
-        })
+        .map(|finding| automation_finding(index, finding, can_operate, now))
         .collect();
-    let [profiles, todos] =
-        [json!(profiles), todos].map(|all| if manages { all } else { only_to_read(all) });
     let stale = as_of.is_some() || !board.is_up_to_date();
     let doing = |owner| Doing::of(board, owner);
     let services = Services {
@@ -211,9 +212,9 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
     let connectors = settings::connectors(index, &services);
     let skill_sources = settings::skill_sources(index, manages, stale, now);
     let extensions = settings::extensions(index, &services);
-    let settings_summary = settings::summary(settings::SummaryInputs {
+    let settings = settings::summary(settings::SummaryInputs {
         devices: &devices.devices,
-        profiles: profiles.as_array().map_or(&[], Vec::as_slice),
+        profiles: &profiles,
         connectors: &connectors,
         skill_sources: &skill_sources,
         extensions: &extensions,
@@ -223,33 +224,50 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
     });
     let mut words: Vec<_> = index.state.words.iter().collect();
     words.sort_by_key(|(word, _)| word.to_lowercase());
-    let words: Vec<Value> = words
-        .into_iter()
-        .map(|(word, of)| json!({"word": word, "heard_as": of.heard_as}))
-        .collect();
-    let history_json = history.map(|all| {
+    let words = words.into_iter().map(|(word, of)| SpeechWord {
+        word: word.clone(),
+        heard_as: of.heard_as.iter().cloned().collect(),
+    });
+    let history = history.map(|all| {
         let days = all.days(index, now);
         let can_clear = days
             .iter()
             .any(|day| notifications::can_be_cleared(&day.lines));
-        let has_todos = todos.as_array().is_some_and(|rows| !rows.is_empty());
         let has_findings = !all.is_security() && !automation_findings.is_empty();
-        let is_empty = days.is_empty() && !has_todos && !has_findings;
+        let is_empty = days.is_empty() && todos.is_empty() && !has_findings;
         let not_yet = board.has_no_list_yet().filter(|_| is_empty);
         let ends_with = not_yet.or_else(|| all.ends_with(is_empty));
-        let days = days.into_iter();
-        let days = days.map(|day| json!({"name": day.name, "lines": lines(index, day.lines)}));
-        let days: Vec<_> = days.collect();
-        json!({
-            "is_security": all.is_security(),
-            "days": days,
-            "complete": all.is_complete(),
-            "can_clear": can_clear && !all.is_security(),
-            "ends_with": ends_with,
-        })
+        let days = days.into_iter().map(|day| {
+            let lines = day.lines.into_iter();
+            NotificationDay {
+                name: day.name,
+                lines: lines.map(|line| notification_line(index, line)).collect(),
+            }
+        });
+        NotificationHistory {
+            is_security: all.is_security(),
+            days: days.collect(),
+            complete: all.is_complete(),
+            can_clear: can_clear && !all.is_security(),
+            ends_with,
+        }
     });
     let now = now_ms();
-    let typed = PhoneView {
+    let sign_ins = meh_client::sign_ins::wanted(index).filter(|_| manages);
+    let unread = notifications::unread(index, now).into_iter();
+    PhoneView {
+        synced,
+        greeting: say(Moment::NewThread, now).to_owned(),
+        illustration: board.illustrations.drawing(now).to_owned(),
+        all_quiet: say(Moment::AllQuiet, now).to_owned(),
+        workers: index.workers.len() as u32,
+        conversation_view,
+        manages,
+        can_operate,
+        can_admin: own_may(Scope::Admin),
+        can_create_space,
+        new_needs_project: board.drafts().needs_project(),
+        push_relay: !index.state.no_push_relay,
         pages: pages.pinned,
         page_groups: pages.groups,
         unpinned_pages_unread: pages.unpinned_unread,
@@ -264,46 +282,24 @@ pub fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
             .iter()
             .map(|glyph| (*glyph).to_owned())
             .collect(),
-    };
-    let mut view = json!({
-        "heard": "view",
-        "synced": synced,
-        "greeting": say(Moment::NewThread, now),
-        "illustration": board.illustrations.drawing(now),
-        "all_quiet": say(Moment::AllQuiet, now_ms()),
-        "workers": index.workers.len(),
-        "conversation_view": conversation_view,
-        "manages": manages,
-        "can_operate": can_operate,
-        "can_admin": own_may(Scope::Admin),
-        "can_create_space": can_create_space,
-        "words": words,
-        "profiles": profiles,
-        "todos": todos,
-        "sign_ins": meh_client::sign_ins::wanted(index)
-            .filter(|_| manages)
-            .map(sign_ins::id)
-            .collect::<Vec<_>>(),
-        "groups": groups,
-        "agent_choices": agent_choices,
-        "ways_to_pay": profiles::ways_to_pay(&index.state),
-        "news": notifications::news(index, own),
-        "updates": updates(index, &underway),
-        "updating": active_updates::mark(&underway).map(mark),
-        "unread": lines(index, notifications::unread(index, now)),
-        "automation_findings": automation_findings,
-        "push_relay": !index.state.no_push_relay,
-        "new_needs_project": board.drafts().needs_project(),
-        "history": history_json,
-    });
-    if let (Some(map), Value::Object(typed)) = (view.as_object_mut(), json!(typed)) {
-        map.extend(typed);
-        map.insert("connectors".into(), json!(connectors));
-        map.insert("skill_sources".into(), json!(skill_sources));
-        map.insert("extensions".into(), json!(extensions));
-        map.insert("settings".into(), settings_summary);
+        groups: placement::groups(&index.state).into_iter().collect(),
+        profiles,
+        agent_choices: profiles::agent_choices(&index.state),
+        billing_options: profiles::billing_options(&index.state),
+        connectors,
+        extensions,
+        skill_sources,
+        settings,
+        words: words.collect(),
+        sign_ins: sign_ins.map(sign_ins::id).collect(),
+        todos,
+        news: notifications::news(index, own),
+        unread: unread.map(|line| notification_line(index, line)).collect(),
+        history,
+        updates: underway.iter().map(|row| update_line(index, row)).collect(),
+        updating: active_updates::mark(&underway).map(update_mark),
+        automation_findings,
     }
-    view
 }
 
 #[cfg(test)]
@@ -327,7 +323,12 @@ mod tests {
         ui::{PageUnread, Tone},
     };
     use meh_testing::PatchSummary as _;
+    use serde_json::{Value, json};
     use std::collections::BTreeSet;
+
+    fn build(board: &ClientState, ctx: &Context<'_>) -> Value {
+        json!(super::build(board, ctx))
+    }
 
     fn found(
         index: &Index,
@@ -723,12 +724,6 @@ mod tests {
     #[test]
     fn a_phone_that_doesnt_manage_sees_it_all_without_the_buttons() {
         let own = DeviceId::made_at(9);
-        let shown = json!({"id": 1, "act": "update", "can_sign_in": true,
-            "devices": [{"name": "gpu", "sign_in": 2, "can_sign_in_again": true}]});
-        let read = json!({"id": 1, "act": null, "can_sign_in": false,
-            "devices": [{"name": "gpu", "sign_in": null, "can_sign_in_again": false}]});
-        assert_eq!(only_to_read(shown), read);
-
         let mut index = Index::default();
         let mut phone = meh_link::shared::Device::new(
             "phone".into(),

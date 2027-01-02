@@ -1,9 +1,16 @@
 import SwiftUI
 
-struct ServiceAct: Codable, Hashable, Sendable {
-    let kind: String
-    let name: String?
-    let words: String
+extension ServiceAction {
+    var said: [String: Any] {
+        switch self {
+        case .signIn: ["type": "sign_in"]
+        case .switchAccount: ["type": "switch_account"]
+        case .signOut: ["type": "sign_out"]
+        case .check: ["type": "check"]
+        case .addKey: ["type": "add_key"]
+        case .setKey(let name): ["type": "set_key", "name": name]
+        }
+    }
 }
 
 struct ServicePage: Codable, Equatable, Sendable {
@@ -75,8 +82,8 @@ struct ServiceMenu: View {
     var body: some View {
         if let account, !account.more.isEmpty {
             Menu {
-                ForEach(account.more, id: \.self) { act in
-                    Button(act.words) { gateway.act(act, on: account.owner) }
+                ForEach(account.more, id: \.self) { offer in
+                    Button(offer.label) { gateway.act(offer.action, on: account.owner) }
                 }
             } label: {
                 Icon(name: "ellipsis", size: Size.iconAlone)

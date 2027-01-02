@@ -16,7 +16,7 @@ private struct ReviewedFile: Codable {
 }
 
 struct SkillReview: View {
-    let skill: SkillToReview
+    let skill: ReviewableSkill
     let isOn: () -> Void
     @State private var read: Reviewed?
     @State private var trouble: String?
@@ -39,9 +39,9 @@ struct SkillReview: View {
                 .padding(.bottom, 16)
             }
             HStack(spacing: 8) {
-                if skill.hasChanged && !(skill.isOn ?? false) {
+                if skill.hasChanged && !skill.isOn {
                     PlainButton(words: "Leave it off") {
-                        if skill.takesAll == true {
+                        if skill.takesAll {
                             confirmingLeave = true
                         } else {
                             leave()

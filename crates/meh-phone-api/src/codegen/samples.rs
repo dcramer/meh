@@ -1,3 +1,7 @@
+mod inbox;
+mod profiles;
+mod services;
+
 use crate::*;
 use meh_proto::{
     id::{ArtifactId, DeviceId, ProfileId, ProjectId, ThreadId},
@@ -558,6 +562,18 @@ fn thread_infos() -> [ThreadInfo; 2] {
 
 fn views() -> Vec<PhoneView> {
     let least = PhoneView {
+        synced: false,
+        greeting: text("What's next?"),
+        illustration: text("night"),
+        all_quiet: text("All quiet."),
+        workers: 0,
+        conversation_view: ConversationView::Summary,
+        manages: false,
+        can_operate: false,
+        can_admin: false,
+        can_create_space: false,
+        new_needs_project: false,
+        push_relay: false,
         pages: vec![],
         page_groups: vec![],
         unpinned_pages_unread: None,
@@ -569,9 +585,43 @@ fn views() -> Vec<PhoneView> {
         projects: vec![],
         devices: DeviceList::default(),
         artifact_glyphs: vec![],
+        groups: vec![],
+        profiles: vec![],
+        agent_choices: vec![],
+        billing_options: BillingOptions {
+            plans: vec![],
+            oauth_providers: vec![],
+            key_names: None,
+            keys: vec![],
+        },
+        connectors: vec![],
+        extensions: vec![],
+        skill_sources: vec![],
+        settings: services::settings(false),
+        words: vec![],
+        sign_ins: vec![],
+        todos: vec![],
+        news: None,
+        unread: vec![],
+        history: None,
+        updates: vec![],
+        updating: None,
+        automation_findings: vec![],
     };
     let ids = [thread(), OTHER_THREAD.parse().unwrap()];
     let most = PhoneView {
+        synced: true,
+        greeting: text("What's next?"),
+        illustration: text("night"),
+        all_quiet: text("All quiet."),
+        workers: 2,
+        conversation_view: ConversationView::Transcript,
+        manages: true,
+        can_operate: true,
+        can_admin: true,
+        can_create_space: true,
+        new_needs_project: true,
+        push_relay: true,
         pages: page_groups().remove(0).pages,
         page_groups: page_groups(),
         unpinned_pages_unread: Some(UnreadTone::Warn),
@@ -594,8 +644,32 @@ fn views() -> Vec<PhoneView> {
         }],
         devices: device_lists().remove(1),
         artifact_glyphs: vec![text("house"), text("rocket")],
+        groups: vec![text("Work")],
+        profiles: profiles::profiles(),
+        agent_choices: profiles::agent_choices(),
+        billing_options: profiles::billing_options(),
+        connectors: services::connectors(),
+        extensions: services::extensions(),
+        skill_sources: services::skill_sources(),
+        settings: services::settings(true),
+        words: vec![SpeechWord {
+            word: text("Cramer"),
+            heard_as: vec![text("Kramer")],
+        }],
+        sign_ins: vec![text("profile")],
+        todos: inbox::todos(),
+        news: Some(State::NeedsYou),
+        unread: inbox::notifications(),
+        history: Some(inbox::history()),
+        updates: inbox::updates(),
+        updating: Some(UpdateMark::Turning),
+        automation_findings: inbox::automation_findings(),
     };
-    vec![least, most]
+    let waits = PhoneView {
+        updating: Some(UpdateMark::Waiting),
+        ..least.clone()
+    };
+    vec![least, most, waits]
 }
 
 fn searches() -> Vec<SearchResults> {

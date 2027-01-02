@@ -2,7 +2,7 @@ use meh_client::{
     artifact_mentions::{self, MentionContext},
     client_state::ClientState,
     skills::{
-        Menu, Offers,
+        Menu, Offers, Source,
         details::{notices, sheet_path, shown_path, since},
         source,
     },
@@ -11,69 +11,70 @@ use meh_link::{
     api::{
         Index, OffSkill, Whose,
         connector_skills::{FileToReview, SkillToReview},
-        skill_sources::{ReadSkill, SetSkills},
+        skill_sources::{ReadSkill, SetSkills, SkillIsNow, SourceSkill},
     },
     shared::SkillOrigin,
 };
-use serde::{Deserialize, Serialize};
+use meh_phone_api::ReviewableSkill;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::ops::Range;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "ReviewableSkill")]
 pub struct ToReview {
     from: SkillOrigin,
-    id: String,
-    name: String,
-    source: String,
-    has_changed: bool,
-    #[serde(default)]
-    is_on: bool,
-    #[serde(default)]
-    takes_all: bool,
+    skill: ReviewableSkill,
+}
+
+impl TryFrom<ReviewableSkill> for ToReview {
+    type Error = <SkillOrigin as TryFrom<String>>::Error;
+
+    fn try_from(skill: ReviewableSkill) -> Result<Self, Self::Error> {
+        let from = SkillOrigin::try_from(skill.from.clone())?;
+        Ok(Self { from, skill })
+    }
+}
+
+fn reviewable_offer(index: &Index, off: &OffSkill) -> ReviewableSkill {
+    let source = source(index, &off.from);
+    let (before, name) = off.name.rsplit_once(':').unwrap_or(("", &off.name));
+    let takes_all = source.as_ref().is_some_and(|its| its.is.takes_all);
+    ReviewableSkill {
+        from: off.from.to_string(),
+        id: off.id.clone(),
+        name: name.to_owned(),
+        has_changed: off.was_on,
+        is_on: false,
+        takes_all,
+        source: source.map_or_else(|| before.to_owned(), |its| its.is.name),
+    }
+}
+
+pub fn reviewable(source: &Source, skill: &SourceSkill) -> ReviewableSkill {
+    ReviewableSkill {
+        from: source.is.from.to_string(),
+        id: skill.id.clone(),
+        name: skill.name.clone(),
+        source: source.is.name.clone(),
+        has_changed: skill.was_ever_approved(),
+        is_on: skill.is == SkillIsNow::On,
+        takes_all: source.is.takes_all,
+    }
 }
 
 impl ToReview {
-    fn of(index: &Index, off: &OffSkill) -> Self {
-        let source = source(index, &off.from);
-        let (before, name) = off.name.rsplit_once(':').unwrap_or(("", &off.name));
-        let takes_all = source.as_ref().is_some_and(|its| its.is.takes_all);
-        Self {
-            from: off.from.clone(),
-            id: off.id.clone(),
-            name: name.to_owned(),
-            has_changed: off.was_on,
-            is_on: false,
-            takes_all,
-            source: source.map_or_else(|| before.to_owned(), |its| its.is.name),
-        }
-    }
-
-    pub fn from_source(
-        source: &meh_client::skills::Source,
-        skill: &meh_link::api::skill_sources::SourceSkill,
-    ) -> Self {
-        Self {
-            from: source.is.from.clone(),
-            id: skill.id.clone(),
-            name: skill.name.clone(),
-            source: source.is.name.clone(),
-            has_changed: skill.was_ever_approved(),
-            is_on: skill.is == meh_link::api::skill_sources::SkillIsNow::On,
-            takes_all: source.is.takes_all,
-        }
-    }
-
     pub fn reads(&self) -> ReadSkill {
         ReadSkill {
             from: self.from.clone(),
-            id: self.id.clone(),
+            id: self.skill.id.clone(),
         }
     }
 
     pub fn turns_on(&self, sum: String) -> SetSkills {
         SetSkills {
             from: self.from.clone(),
-            yes: [(self.id.clone(), sum)].into(),
+            yes: [(self.skill.id.clone(), sum)].into(),
             off: [].into(),
         }
     }
@@ -82,22 +83,24 @@ impl ToReview {
         SetSkills {
             from: self.from.clone(),
             yes: [].into(),
-            off: [self.id.clone()].into(),
+            off: [self.skill.id.clone()].into(),
         }
     }
 
     fn title(&self, is: &SkillToReview) -> String {
-        match self.has_changed {
-            true if is.is_a_new_version() => format!("Approve the new version of {}?", self.name),
-            true => format!("Approve {} again?", self.name),
-            false => format!("Turn on {}?", self.name),
+        match self.skill.has_changed {
+            true if is.is_a_new_version() => {
+                format!("Approve the new version of {}?", self.skill.name)
+            }
+            true => format!("Approve {} again?", self.skill.name),
+            false => format!("Turn on {}?", self.skill.name),
         }
     }
 
     fn about(&self) -> String {
         format!(
             "From {}. Agents follow its instructions and run its scripts without asking.",
-            self.source
+            self.skill.source
         )
     }
 }
@@ -185,7 +188,7 @@ fn shown(index: &Index, place: Range<usize>, menu: Option<&Menu>) -> Value {
                 "icon": null,
                 "written": choice.written,
                 "is_typed": choice.is_typed,
-                "review": choice.off.as_ref().map(|off| ToReview::of(index, off)),
+                "review": choice.off.as_ref().map(|off| reviewable_offer(index, off)),
             })
         })
     });
@@ -370,7 +373,11 @@ mod tests {
         let same = serde_json::from_value(same).expect("what's in it");
         assert_eq!(review(&of, &same)["title"], "Approve triage again?");
         let has_changed = false;
-        let of = ToReview { has_changed, ..of };
+        let skill = ReviewableSkill {
+            has_changed,
+            ..of.skill
+        };
+        let of = ToReview { skill, ..of };
         assert_eq!(review(&of, &same)["title"], "Turn on triage?");
     }
 

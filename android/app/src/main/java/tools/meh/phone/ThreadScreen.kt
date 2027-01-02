@@ -300,7 +300,7 @@ private fun BesideTitleLine(
         } else if (hasProfile) {
             profile()
         }
-        if (space == null && (gateway.state.optInt("workers") > 1 || !info.isOnline)) {
+        if (space == null && (gateway.view.workers > 1 || !info.isOnline)) {
             val name = info.workerName
             val device = if (info.isOnline) name else "$name, ${info.workerState.lowercase()}"
             BesideTitle(info.workerIcon, device.takeIf { namesDevice && !isElsewhere }, spokenName = device)

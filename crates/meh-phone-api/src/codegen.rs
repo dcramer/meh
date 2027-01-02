@@ -11,17 +11,38 @@ use std::collections::BTreeMap;
 const SWIFT: &str = "../../ios/Meh/PhoneApi.swift";
 const KOTLIN: &str = "../../android/app/src/main/java/tools/meh/phone/PhoneApi.kt";
 
-const RESERVED: [&str; 10] = [
+const RESERVED: [&str; 31] = [
+    "as",
+    "break",
+    "case",
     "class",
+    "continue",
     "default",
+    "do",
+    "else",
     "extension",
+    "for",
     "fun",
+    "func",
+    "if",
+    "import",
     "in",
+    "init",
     "is",
+    "let",
     "object",
     "operator",
+    "return",
+    "self",
+    "static",
+    "super",
+    "switch",
+    "try",
     "val",
+    "var",
+    "when",
     "where",
+    "while",
 ];
 
 enum Type {
@@ -255,7 +276,7 @@ fn swift(name: &str, its: &Type) -> String {
         }
         Type::Choice(choices) => {
             let choices = lines(choices.iter().map(|sent_as| match camel_case(sent_as) {
-                name if name == *sent_as => format!("    case {name}"),
+                name if name == *sent_as => format!("    case {}", swift_case(&name)),
                 name => format!("    case {name} = \"{sent_as}\""),
             }));
             format!("enum {name}: String, Codable, Sendable {{\n{choices}}}\n")
@@ -264,12 +285,23 @@ fn swift(name: &str, its: &Type) -> String {
     }
 }
 
+fn swift_case(name: &str) -> String {
+    match RESERVED.contains(&name) {
+        true => format!("`{name}`"),
+        false => name.to_owned(),
+    }
+}
+
 fn swift_union(name: &str, variants: &[Variant]) -> String {
     let cases = lines(variants.iter().map(|Variant { tag, fields }| {
         let fields: Vec<_> = fields.iter().map(Field::in_swift).collect();
         match fields.is_empty() {
-            true => format!("    case {}", camel_case(tag)),
-            false => format!("    case {}({})", camel_case(tag), fields.join(", ")),
+            true => format!("    case {}", swift_case(&camel_case(tag))),
+            false => format!(
+                "    case {}({})",
+                swift_case(&camel_case(tag)),
+                fields.join(", ")
+            ),
         }
     }));
     let fields = variants.iter().flat_map(|variant| &variant.fields);
@@ -384,4 +416,18 @@ fn a_field_thats_left_out_is_refused() {
 #[should_panic(expected = "can't write this yet")]
 fn a_field_of_either_kind_is_refused() {
     item_of(&serde_json::json!({"anyOf": [{"type": "string"}, {"type": "boolean"}]}));
+}
+
+#[test]
+fn a_case_named_as_a_swift_keyword_is_escaped() {
+    let choice = Type::Choice(vec!["extension".to_owned(), "connector".to_owned()]);
+    let choice = swift("Kind", &choice);
+    assert!(choice.contains("case `extension`\n"), "{choice}");
+    assert!(choice.contains("case connector\n"), "{choice}");
+    let variant = Variant {
+        tag: "default".to_owned(),
+        fields: Vec::new(),
+    };
+    let union = swift("Kind", &Type::Union(vec![variant]));
+    assert!(union.contains("case `default`\n"), "{union}");
 }

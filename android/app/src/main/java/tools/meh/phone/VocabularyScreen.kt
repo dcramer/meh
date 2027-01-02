@@ -24,7 +24,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun WordsScreen(gateway: Gateway, back: () -> Unit) {
     val look = LocalLook.current
-    val words = gateway.state.rows("words")
+    val words = gateway.view.words
     val canEdit = gateway.manages
     val scope = rememberCoroutineScope()
     var typed by rememberSaveable { mutableStateOf("") }
@@ -91,10 +91,10 @@ fun WordsScreen(gateway: Gateway, back: () -> Unit) {
                     }, ::addWord)
                 }
                 for (item in words) {
-                    val word = item.str("word")
+                    val word = item.word
                     WordRow(
                         word = word,
-                        heardAs = item.strings("heard_as"),
+                        heardAs = item.heardAs,
                         canEdit = canEdit,
                         trouble = heardTrouble?.takeIf { it.first == word }?.second,
                         onAddHeard = {

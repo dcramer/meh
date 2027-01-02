@@ -1,75 +1,5 @@
 import SwiftUI
 
-struct NotificationLine: Codable, Identifiable, Hashable, Sendable {
-    let id: String
-    let thread: String?
-    let title: String
-    let version: String?
-    let logo: String?
-    let within: String?
-    let words: String?
-    let detail: String
-    let icon: String
-    let tone: Tone?
-    let when: String
-    let state: RowState
-    let canRead: Bool
-    let canPutBack: Bool
-    let canRestore: Bool
-    let isUnread: Bool
-    let aloud: String
-    let takesAClick: Bool
-    let inShort: String?
-    let security: SecurityEntry?
-}
-
-struct SecurityEntry: Codable, Hashable, Sendable {
-    let thread: String?
-    let proof: [Proof]
-    let hasMore: Bool
-}
-
-struct Proof: Codable, Hashable, Sendable {
-    let name: String
-    let word: String
-    let text: [ProofText]
-}
-
-struct ProofText: Codable, Hashable, Sendable {
-    enum Mark: String, Codable, Sendable { case added, removed, same }
-
-    let mark: Mark
-    let text: String
-}
-
-struct NotificationDay: Codable, Identifiable, Equatable, Sendable {
-    let name: String
-    let lines: [NotificationLine]
-    var id: String { name }
-}
-
-struct NotificationHistory: Codable, Equatable, Sendable {
-    let isSecurity: Bool
-    let days: [NotificationDay]
-    let complete: Bool
-    let canClear: Bool
-    let endsWith: String?
-}
-
-struct AutomationFindingLine: Codable, Identifiable, Hashable, Sendable {
-    let id: String
-    let automationId: String
-    let automationName: String
-    let ownerName: String
-    let thread: String?
-    let isError: Bool
-    let statusLabel: String
-    let summary: String
-    let when: String
-    let canDismiss: Bool
-    let aloud: String
-}
-
 struct Bell: View {
     let isOn: Bool
     var size: CGFloat = TalkSize.besideOthers.height
@@ -243,7 +173,7 @@ struct ProofRows<Ground: Shape>: View {
         .clipShape(shape)
     }
 
-    private func changed(_ text: [ProofText]) -> some View {
+    private func changed(_ text: [ProofLine]) -> some View {
         VStack(spacing: 0) {
             ForEach(Array(text.enumerated()), id: \.offset) { _, line in
                 Text(line.text)
@@ -259,7 +189,7 @@ struct ProofRows<Ground: Shape>: View {
         .background(look.isDark ? look.deep : look.raise)
     }
 
-    private func ground(of mark: ProofText.Mark) -> Color {
+    private func ground(of mark: ProofMark) -> Color {
         switch mark {
         case .added: look.addedRow
         case .removed: look.removedRow
@@ -307,7 +237,7 @@ private struct NotificationRow: View {
     }
 
     private var hasBelow: Bool {
-        line.security == nil ? line.within != nil || line.words != nil : line.inShort != nil
+        line.security == nil ? line.within != nil || line.words != nil : line.security?.summary != nil
     }
 
     var body: some View {
@@ -360,7 +290,7 @@ private struct NotificationRow: View {
             } second: {
                 HStack(spacing: 8) {
                     if line.security == nil, !line.detail.isEmpty { Text(line.detail) }
-                    Text(line.when)
+                    Text(line.age)
                 }
                 .font(.note)
                 .foregroundStyle(look.faint)
@@ -378,7 +308,7 @@ private struct NotificationRow: View {
 
     private var below: some View {
         HStack(spacing: 10) {
-            if let short = line.inShort {
+            if let short = line.security?.summary {
                 Text(short)
             } else {
                 if let within = line.within { Within(title: within) }
@@ -466,7 +396,7 @@ private struct AutomationFindingRowView: View {
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
             } second: {
-                Text(finding.when)
+                Text(finding.age)
                     .font(.note)
                     .foregroundStyle(look.faint)
                     .fixedSize()

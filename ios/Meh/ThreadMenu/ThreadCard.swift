@@ -245,7 +245,7 @@ struct OpenThreadCard: View {
             .disabled(!opens)
             .accessibilityFocused($focused, equals: ThreadCard.usage)
         }
-        let isTranscript = gateway.conversationView == "transcript"
+        let isTranscript = gateway.conversationView == .transcript
         CardLine(name: "View", says: isTranscript ? "Transcript" : "Summary") {
             card.close()
             gateway.setConversationView(isTranscript ? "summary" : "transcript")

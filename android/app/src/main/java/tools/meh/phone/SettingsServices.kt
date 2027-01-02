@@ -18,7 +18,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import org.json.JSONObject
 
 @Composable
 internal fun ConnectorsScreen(
@@ -27,22 +26,22 @@ internal fun ConnectorsScreen(
     openConnector: (String) -> Unit
 ) {
     val look = LocalLook.current
-    val connectors = gateway.state.rows("connectors")
-    val summary = gateway.state.obj("settings")
+    val connectors = gateway.view.connectors
+    val summary = gateway.view.settings
     var typed by rememberSaveable { mutableStateOf("") }
     val query = typed.trim()
     val shown = remember(connectors, query) {
         if (query.isEmpty()) connectors
         else connectors.filter { item ->
-            item.str("name").contains(query, ignoreCase = true) ||
-                item.str("subtitle").contains(query, ignoreCase = true) ||
-                item.str("host").contains(query, ignoreCase = true) ||
-                item.str("only_for").contains(query, ignoreCase = true)
+            item.name.contains(query, ignoreCase = true) ||
+                item.subtitle.contains(query, ignoreCase = true) ||
+                item.host.orEmpty().contains(query, ignoreCase = true) ||
+                item.onlyFor.orEmpty().contains(query, ignoreCase = true)
         }
     }
     val note = if (gateway.devices.isOld) gateway.devices.says else ""
     SettingsPage("Connectors", back, note, spacing = 20.dp) {
-        if (summary?.bool("search_connectors") == true || typed.isNotEmpty()) {
+        if (summary.searchConnectors || typed.isNotEmpty()) {
             FilterField("Search connectors", typed, hasIcon = true) { typed = it }
         }
         when {
@@ -53,16 +52,16 @@ internal fun ConnectorsScreen(
             shown.isEmpty() -> Text("No matches.", style = Type.control, color = look.quiet)
             else -> SettingsGroup {
                 for (connector in shown) {
-                    val mark = connector.str("mark")
+                    val mark = connector.mark
                     Setting(
-                        title = connector.str("name"),
-                        detail = connector.str("subtitle"),
-                        isEmphasized = mark == "needs_you",
-                        tag = connector.str("only_for"),
-                        aloud = connector.str("aloud"),
-                        leading = { Icon(connector.str("icon")) },
-                        trailing = { if (mark.isNotEmpty()) StateMark(rowState(mark)) }
-                    ) { openConnector(connector.str("id")) }
+                        title = connector.name,
+                        detail = connector.subtitle,
+                        isEmphasized = mark == RowState.NeedsYou,
+                        tag = connector.onlyFor.orEmpty(),
+                        aloud = connector.aloud,
+                        leading = { Icon(connector.icon) },
+                        trailing = { if (mark != null) StateMark(mark) }
+                    ) { openConnector(connector.id) }
                 }
             }
         }
@@ -72,7 +71,7 @@ internal fun ConnectorsScreen(
 @Composable
 internal fun ConnectorScreen(
     gateway: Gateway,
-    connector: JSONObject?,
+    connector: ConnectorInfo?,
     back: () -> Unit,
     openSkills: (String) -> Unit
 ) {
@@ -83,34 +82,34 @@ internal fun ConnectorScreen(
         }
         return
     }
-    val host = connector.str("host")
-    val account = connector.obj("account")
+    val host = connector.host.orEmpty()
+    val account = connector.account
     LooksAtService(gateway, account)
-    SettingsPage(connector.str("name"), back, host, trailing = { ServiceMenu(gateway, account) }) {
-        account?.let { ServiceAccountCard(gateway, it) }
-        val problems = connector.strings("problems")
+    SettingsPage(connector.name, back, host, trailing = { ServiceMenu(gateway, account) }) {
+        ServiceAccountCard(gateway, account)
+        val problems = connector.problems
         if (problems.isNotEmpty()) {
             SettingsGroup {
                 for (problem in problems) ProblemRow(problem)
             }
         }
         ServiceToolsGroup(gateway, account)
-        connector.obj("skills")?.let { skills ->
+        connector.skills?.let { skills ->
             SettingsGroup {
                 HubRow(
                     icon = Icons.skill,
                     title = "Skills",
-                    value = skills.str("how_many"),
-                    needsYou = skills.bool("needs_you")
-                ) { openSkills(skills.str("id")) }
+                    value = skills.howMany,
+                    needsYou = skills.needsYou
+                ) { openSkills(skills.id) }
             }
         }
         val facts = buildList {
-            val usedIn = connector.str("used_in")
+            val usedIn = connector.usedIn.orEmpty()
             if (usedIn.isNotEmpty()) add("Used in" to usedIn)
-            val address = connector.str("address")
+            val address = connector.address
             if (address.isNotEmpty() && address != host) {
-                add((if (connector.bool("is_on_the_device")) "Command" else "Address") to address)
+                add((if (connector.isOnTheDevice) "Command" else "Address") to address)
             }
         }
         if (facts.isNotEmpty()) {
@@ -128,25 +127,25 @@ internal fun SkillsScreen(
     openSource: (String) -> Unit
 ) {
     val look = LocalLook.current
-    val sources = gateway.state.rows("skill_sources")
-    val summary = gateway.state.obj("settings")
+    val sources = gateway.view.skillSources
+    val summary = gateway.view.settings
     var typed by rememberSaveable { mutableStateOf("") }
     val query = typed.trim()
     val shown = remember(sources, query) {
         if (query.isEmpty()) sources
         else sources.filter { source ->
-            source.str("name").contains(query, ignoreCase = true) ||
-                source.str("detail").contains(query, ignoreCase = true) ||
-                source.str("only_for").contains(query, ignoreCase = true) ||
-                source.rows("skills").any {
-                    it.str("name").contains(query, ignoreCase = true) ||
-                        it.str("about").contains(query, ignoreCase = true)
+            source.name.contains(query, ignoreCase = true) ||
+                source.detail.contains(query, ignoreCase = true) ||
+                source.onlyFor.orEmpty().contains(query, ignoreCase = true) ||
+                source.skills.any {
+                    it.name.contains(query, ignoreCase = true) ||
+                        it.about.contains(query, ignoreCase = true)
                 }
         }
     }
     val note = if (gateway.devices.isOld) gateway.devices.says else ""
     SettingsPage("Skills", back, note, spacing = 20.dp) {
-        if (summary?.bool("search_skills") == true || typed.isNotEmpty()) {
+        if (summary.searchSkills || typed.isNotEmpty()) {
             FilterField("Search skills", typed, hasIcon = true) { typed = it }
         }
         when {
@@ -157,18 +156,18 @@ internal fun SkillsScreen(
             shown.isEmpty() -> Text("No matches.", style = Type.control, color = look.quiet)
             else -> SettingsGroup {
                 for (source in shown) {
-                    val howMany = source.str("how_many")
-                    val onCount = source.optInt("on_count", 0)
-                    val isReading = source.bool("is_reading")
-                    val needsYou = source.bool("needs_you")
-                    val hasTrouble = source.str("trouble").isNotEmpty()
+                    val howMany = source.howMany
+                    val onCount = source.onCount
+                    val isReading = source.isReading
+                    val needsYou = source.needsYou
+                    val hasTrouble = source.trouble.orEmpty().isNotEmpty()
                     Setting(
-                        title = source.str("name"),
-                        detail = source.str("detail"),
-                        isEmphasized = source.bool("is_loud"),
-                        tag = source.str("only_for"),
-                        aloud = source.str("aloud"),
-                        leading = { Icon(source.str("icon")) },
+                        title = source.name,
+                        detail = source.detail,
+                        isEmphasized = source.isLoud,
+                        tag = source.onlyFor.orEmpty(),
+                        aloud = source.aloud,
+                        leading = { Icon(source.icon) },
                         trailing = {
                             if (isReading) {
                                 CircularProgressIndicator(Modifier.size(16.dp), color = look.quiet, strokeWidth = 2.dp)
@@ -182,7 +181,7 @@ internal fun SkillsScreen(
                             if (needsYou) StateMark(RowState.NeedsYou)
                             else if (hasTrouble) StateMark(RowState.Failed)
                         }
-                    ) { openSource(source.str("id")) }
+                    ) { openSource(source.id) }
                 }
             }
         }
@@ -192,7 +191,7 @@ internal fun SkillsScreen(
 @Composable
 internal fun SkillSourceScreen(
     gateway: Gateway,
-    source: JSONObject?,
+    source: SkillSourceInfo?,
     back: () -> Unit,
     openConnector: (String) -> Unit,
     openExtension: (String) -> Unit
@@ -204,25 +203,25 @@ internal fun SkillSourceScreen(
         }
         return
     }
-    val sourceId = source.str("id")
-    val sourceName = source.str("name")
-    val takesAll = source.bool("takes_all")
-    val skills = source.rows("skills")
+    val sourceId = source.id
+    val sourceName = source.name
+    val takesAll = source.takesAll
+    val skills = source.skills
     var typed by rememberSaveable(sourceId) { mutableStateOf("") }
-    var reviewing by remember { mutableStateOf<JSONObject?>(null) }
-    var confirmingOff by remember { mutableStateOf<JSONObject?>(null) }
+    var reviewing by remember { mutableStateOf<ReviewableSkill?>(null) }
+    var confirmingOff by remember { mutableStateOf<SkillSourceSkill?>(null) }
     var busyIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var trouble by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
-    fun toggle(skill: JSONObject, nextOn: Boolean) {
-        val skillId = skill.str("id")
+    fun toggle(skill: SkillSourceSkill, nextOn: Boolean) {
+        val skillId = skill.id
         if (skillId in busyIds) return
         busyIds = busyIds + skillId
         trouble = null
         scope.launch {
             try {
-                gateway.setSkill(sourceId, skillId, nextOn, skill.str("sum").ifEmpty { null })
+                gateway.setSkill(sourceId, skillId, nextOn, skill.sum)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -237,17 +236,17 @@ internal fun SkillSourceScreen(
     val shownSkills = remember(skills, query) {
         if (query.isEmpty()) skills
         else skills.filter {
-            it.str("name").contains(query, ignoreCase = true) ||
-                it.str("about").contains(query, ignoreCase = true)
+            it.name.contains(query, ignoreCase = true) ||
+                it.about.contains(query, ignoreCase = true)
         }
     }
 
-    SettingsPage(sourceName, back, source.str("checked")) {
-        val sourceTrouble = source.str("trouble")
+    SettingsPage(sourceName, back, source.checked.orEmpty()) {
+        val sourceTrouble = source.trouble.orEmpty()
         if (sourceTrouble.isNotEmpty()) {
             SettingsGroup { ProblemRow(sourceTrouble) }
         }
-        if (source.bool("is_reading")) {
+        if (source.isReading) {
             SettingsGroup {
                 Panel {
                     Row(
@@ -268,12 +267,12 @@ internal fun SkillSourceScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("Skills", Modifier.semantics { heading() }, style = Type.heading, color = look.text)
-                    val howMany = source.str("how_many")
+                    val howMany = source.howMany
                     if (howMany.isNotEmpty()) {
                         Text(howMany, style = Type.control, color = look.quiet)
                     }
                 }
-                if (source.bool("search") || typed.isNotEmpty()) {
+                if (source.search || typed.isNotEmpty()) {
                     FilterField("Search skills", typed, hasIcon = true) { typed = it }
                 }
                 if (shownSkills.isEmpty()) {
@@ -281,11 +280,11 @@ internal fun SkillSourceScreen(
                 } else {
                     SettingsGroup {
                         for (skill in shownSkills) {
-                            val skillId = skill.str("id")
+                            val skillId = skill.id
                             SkillItemRow(
                                 skill = skill,
                                 isBusy = skillId in busyIds,
-                                onReview = { skill.obj("review")?.let { reviewing = it } },
+                                onReview = { skill.review?.let { reviewing = it } },
                                 onToggle = { nextOn ->
                                     if (!nextOn && takesAll) confirmingOff = skill
                                     else toggle(skill, nextOn)
@@ -294,7 +293,7 @@ internal fun SkillSourceScreen(
                         }
                     }
                 }
-                if (source.bool("has_more")) {
+                if (source.hasMore) {
                     Text(
                         "Some items aren't shown",
                         Modifier.padding(horizontal = 16.dp),
@@ -302,23 +301,23 @@ internal fun SkillSourceScreen(
                     )
                 }
             }
-        } else if (!source.bool("is_reading")) {
+        } else if (!source.isReading) {
             Text("No compatible skills found.", style = Type.reading, color = look.quiet)
         }
         trouble?.let { FailedLine(it) }
-        source.obj("owner")?.let { owner ->
-            val kind = owner.str("kind")
+        source.owner?.let { owner ->
+            val kind = owner.kind
             SettingsGroup {
                 HubRow(
-                    icon = if (kind == "connector") Icons.connector else Icons.extensions,
-                    title = owner.str("label")
+                    icon = if (kind == SkillSourceKind.Connector) Icons.connector else Icons.extensions,
+                    title = owner.label
                 ) {
-                    if (kind == "connector") openConnector(owner.str("id"))
-                    else openExtension(owner.str("id"))
+                    if (kind == SkillSourceKind.Connector) openConnector(owner.id)
+                    else openExtension(owner.id)
                 }
             }
         }
-        val group = source.str("only_for")
+        val group = source.onlyFor.orEmpty()
         if (group.isNotEmpty()) {
             RowGroup("Details") { Fact("Group", group) }
         }
@@ -333,7 +332,7 @@ internal fun SkillSourceScreen(
 
     confirmingOff?.let { skill ->
         ConfirmAction(
-            title = "Turn off ${skill.str("name")}?",
+            title = "Turn off ${skill.name}?",
             button = "Turn off",
             dismiss = { confirmingOff = null },
             confirm = {
@@ -357,19 +356,19 @@ internal fun SkillSourceScreen(
 
 @Composable
 private fun SkillItemRow(
-    skill: JSONObject,
+    skill: SkillSourceSkill,
     isBusy: Boolean,
     onReview: () -> Unit,
     onToggle: (Boolean) -> Unit
 ) {
     val look = LocalLook.current
-    val name = skill.str("name")
-    val detail = skill.str("says").ifEmpty { skill.str("about") }
-    val isOn = skill.bool("is_on")
-    val needsReview = skill.bool("needs_review")
-    val canToggle = skill.bool("can_toggle")
-    val hasReview = skill.obj("review") != null
-    val cantUse = skill.bool("cant_use")
+    val name = skill.name
+    val detail = skill.says.orEmpty().ifEmpty { skill.about }
+    val isOn = skill.isOn
+    val needsReview = skill.needsReview
+    val canToggle = skill.canToggle
+    val hasReview = skill.review != null
+    val cantUse = skill.cantUse
 
     val rowBody: @Composable (@Composable () -> Unit) -> Unit = { trailing ->
         Panel {
@@ -434,21 +433,21 @@ internal fun ExtensionsScreen(
     openExtension: (String) -> Unit
 ) {
     val look = LocalLook.current
-    val extensions = gateway.state.rows("extensions")
-    val summary = gateway.state.obj("settings")
+    val extensions = gateway.view.extensions
+    val summary = gateway.view.settings
     var typed by rememberSaveable { mutableStateOf("") }
     val query = typed.trim()
     val shown = remember(extensions, query) {
         if (query.isEmpty()) extensions
         else extensions.filter { item ->
-            item.str("name").contains(query, ignoreCase = true) ||
-                item.str("kind").contains(query, ignoreCase = true) ||
-                item.str("subtitle").contains(query, ignoreCase = true)
+            item.name.contains(query, ignoreCase = true) ||
+                item.kind.contains(query, ignoreCase = true) ||
+                item.subtitle.contains(query, ignoreCase = true)
         }
     }
     val note = if (gateway.devices.isOld) gateway.devices.says else ""
     SettingsPage("Extensions", back, note, spacing = 20.dp) {
-        if (summary?.bool("search_extensions") == true || typed.isNotEmpty()) {
+        if (summary.searchExtensions || typed.isNotEmpty()) {
             FilterField("Search extensions", typed, hasIcon = true) { typed = it }
         }
         when {
@@ -459,16 +458,16 @@ internal fun ExtensionsScreen(
             shown.isEmpty() -> Text("No matches.", style = Type.control, color = look.quiet)
             else -> SettingsGroup {
                 for (item in shown) {
-                    val mark = item.str("mark")
+                    val mark = item.mark
                     Setting(
-                        title = item.str("name"),
-                        detail = item.str("subtitle"),
-                        isEmphasized = mark == "needs_you",
-                        tag = if (item.bool("is_experimental")) "Experimental" else "",
-                        aloud = item.str("aloud"),
-                        leading = { Icon(item.str("icon")) },
-                        trailing = { if (mark.isNotEmpty()) StateMark(rowState(mark)) }
-                    ) { openExtension(item.str("id")) }
+                        title = item.name,
+                        detail = item.subtitle,
+                        isEmphasized = mark == RowState.NeedsYou,
+                        tag = if (item.isExperimental) "Experimental" else "",
+                        aloud = item.aloud,
+                        leading = { Icon(item.icon) },
+                        trailing = { if (mark != null) StateMark(mark) }
+                    ) { openExtension(item.id) }
                 }
             }
         }
@@ -478,7 +477,7 @@ internal fun ExtensionsScreen(
 @Composable
 internal fun ExtensionScreen(
     gateway: Gateway,
-    item: JSONObject?,
+    item: ExtensionInfo?,
     back: () -> Unit,
     openProfile: (String) -> Unit,
     openSkills: (String) -> Unit,
@@ -491,10 +490,10 @@ internal fun ExtensionScreen(
         }
         return
     }
-    val setupNote = item.str("setup_note")
-    val account = item.obj("account")
+    val setupNote = item.setupNote.orEmpty()
+    val account = item.account
     LooksAtService(gateway, account)
-    SettingsPage(item.str("name"), back, item.str("host"), trailing = { ServiceMenu(gateway, account) }) {
+    SettingsPage(item.name, back, item.host.orEmpty(), trailing = { ServiceMenu(gateway, account) }) {
         account?.let { ServiceAccountCard(gateway, it) }
         if (setupNote.isNotEmpty()) {
             SettingsGroup {
@@ -509,47 +508,47 @@ internal fun ExtensionScreen(
                 }
             }
         }
-        val problems = item.strings("problems")
+        val problems = item.problems
         if (problems.isNotEmpty()) {
             SettingsGroup {
                 for (problem in problems) ProblemRow(problem)
             }
         }
-        val profiles = item.rows("profiles")
+        val profiles = item.profiles
         if (profiles.isNotEmpty()) {
             RowGroup("Profiles") {
                 for (profile in profiles) {
-                    HubRow(Icons.profile, profile.str("name")) { openProfile(profile.str("id")) }
+                    HubRow(Icons.profile, profile.name) { openProfile(profile.id) }
                 }
             }
         }
-        val pages = item.rows("pages")
+        val pages = item.pages
         if (pages.isNotEmpty()) {
             RowGroup("Pages") {
                 for (page in pages) {
-                    HubRow(page.str("icon"), page.str("name")) {
-                        openPage(Where(page = page.str("extension"), named = page.str("page")))
+                    HubRow(page.icon, page.name) {
+                        openPage(Where(page = page.extensionId, named = page.page.orEmpty()))
                     }
                 }
             }
         }
         ServiceToolsGroup(gateway, account)
-        item.obj("skills")?.let { skills ->
+        item.skills?.let { skills ->
             SettingsGroup {
                 HubRow(
                     icon = Icons.skill,
                     title = "Skills",
-                    value = skills.str("how_many"),
-                    needsYou = skills.bool("needs_you")
-                ) { openSkills(skills.str("id")) }
+                    value = skills.howMany,
+                    needsYou = skills.needsYou
+                ) { openSkills(skills.id) }
             }
         }
-        val usedIn = item.str("used_in")
+        val usedIn = item.usedIn.orEmpty()
         RowGroup("Details") {
-            Fact("Type", item.str("kind"))
+            Fact("Type", item.kind)
             if (usedIn.isNotEmpty()) Fact("Used in", usedIn)
         }
-        if (account == null && setupNote.isEmpty() && profiles.isEmpty() && pages.isEmpty() && item.obj("skills") == null) {
+        if (account == null && setupNote.isEmpty() && profiles.isEmpty() && pages.isEmpty() && item.skills == null) {
             Text(
                 "Manage this extension in the desktop app.",
                 Modifier.padding(horizontal = 16.dp),
@@ -560,13 +559,13 @@ internal fun ExtensionScreen(
 }
 
 @Composable
-private fun ServiceAccountCard(gateway: Gateway, account: JSONObject) {
+private fun ServiceAccountCard(gateway: Gateway, account: ServiceAccount) {
     val look = LocalLook.current
-    val about = account.str("about")
-    val owner = account.str("owner")
-    val main = account.obj("main")
-    val doing = account.str("doing")
-    val desktopNote = account.str("desktop_note")
+    val about = account.about
+    val owner = account.owner
+    val main = account.main
+    val doing = account.doing.orEmpty()
+    val desktopNote = account.desktopNote.orEmpty()
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         SettingsGroup {
             Panel {
@@ -574,21 +573,21 @@ private fun ServiceAccountCard(gateway: Gateway, account: JSONObject) {
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (account.bool("needs_you")) StateMark(RowState.NeedsYou)
+                    if (account.needsYou) StateMark(RowState.NeedsYou)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(account.str("words"), style = Type.sans(Size.control, FontWeight.Medium), color = look.text)
+                        Text(account.words, style = Type.sans(Size.control, FontWeight.Medium), color = look.text)
                         if (about.isNotEmpty()) {
                             Text(about, style = Type.control, color = look.quiet)
                         }
                     }
                     when {
-                        account.bool("in_browser") -> PlainButton("Cancel") { gateway.ask("stop_sign_in") }
+                        account.inBrowser -> PlainButton("Cancel") { gateway.ask("stop_sign_in") }
                         doing.isNotEmpty() -> Waiting(doing)
-                        main != null -> PlainButton(main.str("words")) { gateway.act(main, owner) }
+                        main != null -> PlainButton(main.label) { gateway.act(main.action, owner) }
                     }
                 }
             }
-            if (account.bool("is_checking")) Panel(isSlim = true) { Waiting("Checking") }
+            if (account.isChecking) Panel(isSlim = true) { Waiting("Checking") }
             gateway.servicePage(owner)?.obj("access")?.let { ServiceAccessRow(it) }
         }
         if (desktopNote.isNotEmpty()) {

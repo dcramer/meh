@@ -94,7 +94,7 @@ class MainActivity : FragmentActivity() {
                             LockOffer(gateway)
                             ShotReady(gateway, online && gateway.shot == "lock")
                         }
-                        gateway.state.has("threads") || gateway.hasReachabilityIssue -> pages.SaveableStateProvider(gateway.gatewayEpoch) {
+                        gateway.hasView || gateway.hasReachabilityIssue -> pages.SaveableStateProvider(gateway.gatewayEpoch) {
                             if (lock.active) NotificationAccess(gateway)
                             PageActions(gateway)
                             Shell(gateway)

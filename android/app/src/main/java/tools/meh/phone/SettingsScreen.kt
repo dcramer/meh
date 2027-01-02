@@ -66,11 +66,11 @@ fun SettingsScreen(
     }
     val pages = rememberSaveableStateHolder()
     val page = path.last()
-    val profiles = gateway.state.rows("profiles")
+    val profiles = gateway.view.profiles
     val devices = gateway.devices.devices
-    val connectors = gateway.state.rows("connectors")
-    val skillSources = gateway.state.rows("skill_sources")
-    val extensions = gateway.state.rows("extensions")
+    val connectors = gateway.view.connectors
+    val skillSources = gateway.view.skillSources
+    val extensions = gateway.view.extensions
     val device = deviceKind()
     fun open(name: String) {
         path = path + name
@@ -88,8 +88,8 @@ fun SettingsScreen(
         when (page.substringBefore(':')) {
             "profiles" -> ProfilesScreen(gateway, ::back, ::openProfile)
             "profile" -> {
-                val id = page.substringAfter(':', profiles.firstOrNull()?.str("id").orEmpty())
-                ProfileScreen(gateway, profiles.find { it.str("id") == id }, ::back)
+                val id = page.substringAfter(':', profiles.firstOrNull()?.id.orEmpty())
+                ProfileScreen(gateway, profiles.find { it.id == id }, ::back)
             }
             "devices" -> DevicesScreen(gateway, device, ::back) { open("device:$it") }
             "device" -> {
@@ -100,15 +100,15 @@ fun SettingsScreen(
             }
             "connectors" -> ConnectorsScreen(gateway, ::back) { open("connector:$it") }
             "connector" -> {
-                val id = page.substringAfter(':', connectors.firstOrNull()?.str("id").orEmpty())
-                ConnectorScreen(gateway, connectors.find { it.str("id") == id }, ::back) { open("skill_source:$it") }
+                val id = page.substringAfter(':', connectors.firstOrNull()?.id.orEmpty())
+                ConnectorScreen(gateway, connectors.find { it.id == id }, ::back) { open("skill_source:$it") }
             }
             "skills" -> SkillsScreen(gateway, ::back) { open("skill_source:$it") }
             "skill_source" -> {
-                val id = page.substringAfter(':', skillSources.firstOrNull()?.str("id").orEmpty())
+                val id = page.substringAfter(':', skillSources.firstOrNull()?.id.orEmpty())
                 SkillSourceScreen(
                     gateway = gateway,
-                    source = skillSources.find { it.str("id") == id },
+                    source = skillSources.find { it.id == id },
                     back = ::back,
                     openConnector = { open("connector:$it") },
                     openExtension = { open("extension:$it") }
@@ -116,10 +116,10 @@ fun SettingsScreen(
             }
             "extensions" -> ExtensionsScreen(gateway, ::back) { open("extension:$it") }
             "extension" -> {
-                val id = page.substringAfter(':', extensions.firstOrNull()?.str("id").orEmpty())
+                val id = page.substringAfter(':', extensions.firstOrNull()?.id.orEmpty())
                 ExtensionScreen(
                     gateway = gateway,
-                    item = extensions.find { it.str("id") == id },
+                    item = extensions.find { it.id == id },
                     back = ::back,
                     openProfile = ::openProfile,
                     openSkills = { open("skill_source:$it") },
@@ -268,7 +268,6 @@ internal fun HubRow(
 @Composable
 private fun NotifyRow(gateway: Gateway) {
     val look = LocalLook.current
-    val summary = gateway.state.obj("settings")
     if (gateway.notifications.isDenied) {
         Panel {
             Row(
@@ -296,7 +295,7 @@ private fun NotifyRow(gateway: Gateway) {
             }
         }
     } else {
-        val isOn = summary?.optBoolean("notify_finished", true) ?: true
+        val isOn = gateway.view.settings.notifyFinished
         Box(
             Modifier.press { gateway.setNotifyFinished(!isOn) }.semantics(mergeDescendants = true) {
                 role = Role.Switch
@@ -330,10 +329,10 @@ private fun NotifyRow(gateway: Gateway) {
 @Composable
 private fun Settings(gateway: Gateway, device: String, showSidebar: (() -> Unit)?, open: (String) -> Unit) {
     val look = LocalLook.current
-    val profiles = gateway.state.rows("profiles")
-    val connectors = gateway.state.rows("connectors")
-    val extensions = gateway.state.rows("extensions")
-    val summary = gateway.state.obj("settings")
+    val profiles = gateway.view.profiles
+    val connectors = gateway.view.connectors
+    val extensions = gateway.view.extensions
+    val summary = gateway.view.settings
     var unpairing by remember { mutableStateOf(false) }
     var trouble by remember { mutableStateOf<String?>(null) }
     DisposableEffect(Unit) {
@@ -344,23 +343,23 @@ private fun Settings(gateway: Gateway, device: String, showSidebar: (() -> Unit)
         RowGroup("Gateway") {
             HubRow(
                 Icons.computer, "Devices", gateway.devices.says,
-                needsYou = summary?.bool("devices_needs_you") == true
+                needsYou = summary.devicesNeedsYou
             ) { open("devices") }
             HubRow(
                 Icons.profile, "Profiles", if (profiles.isEmpty()) "" else profiles.size.toString(),
-                needsYou = summary?.bool("profiles_needs_you") == true
+                needsYou = summary.profilesNeedsYou
             ) { open("profiles") }
             HubRow(
                 Icons.connector, "Connectors", if (connectors.isEmpty()) "" else connectors.size.toString(),
-                needsYou = summary?.bool("connectors_needs_you") == true
+                needsYou = summary.connectorsNeedsYou
             ) { open("connectors") }
             HubRow(
-                Icons.skill, "Skills", summary?.str("skills_say").orEmpty(),
-                needsYou = summary?.bool("skills_needs_you") == true
+                Icons.skill, "Skills", summary.skillsSay,
+                needsYou = summary.skillsNeedsYou
             ) { open("skills") }
             HubRow(
                 Icons.extensions, "Extensions", if (extensions.isEmpty()) "" else extensions.size.toString(),
-                needsYou = summary?.bool("extensions_needs_you") == true
+                needsYou = summary.extensionsNeedsYou
             ) { open("extensions") }
         }
         RowGroup("This $device") {
@@ -423,7 +422,7 @@ private fun DevicesScreen(
     val look = LocalLook.current
     val devices = gateway.devices.devices
     val areOld = gateway.devices.isOld
-    val summary = gateway.state.obj("settings")
+    val summary = gateway.view.settings
     var typed by rememberSaveable { mutableStateOf("") }
     val query = typed.trim()
     val shown = remember(devices, query) {
@@ -447,7 +446,7 @@ private fun DevicesScreen(
         ) { open(one.id) }
     }
     SettingsPage("Devices", back, if (areOld) gateway.devices.says else "") {
-        if (summary?.bool("search_devices") == true || typed.isNotEmpty()) {
+        if (summary.searchDevices || typed.isNotEmpty()) {
             FilterField("Search devices", typed, hasIcon = true) { typed = it }
         }
         if (computers.isNotEmpty()) SettingsGroup { for (one in computers) row(one) }

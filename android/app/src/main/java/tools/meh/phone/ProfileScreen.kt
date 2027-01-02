@@ -26,15 +26,15 @@ import kotlin.math.abs
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-internal val Gateway.manages: Boolean get() = state.bool("manages")
+internal val Gateway.manages: Boolean get() = view.manages
 
 internal val Gateway.onlineWorkers: List<DeviceInfo>
     get() = devices.devices.filter { it.worker && it.isOnline }
 
 @Composable
 internal fun ProfilesScreen(gateway: Gateway, back: () -> Unit, open: (String) -> Unit) {
-    val profiles = gateway.state.rows("profiles")
-    val summary = gateway.state.obj("settings")
+    val profiles = gateway.view.profiles
+    val summary = gateway.view.settings
     val look = LocalLook.current
     FollowUsage(gateway, "page")
     var adding by rememberSaveable { mutableStateOf(false) }
@@ -43,10 +43,10 @@ internal fun ProfilesScreen(gateway: Gateway, back: () -> Unit, open: (String) -
     val shown = remember(profiles, query) {
         if (query.isEmpty()) profiles
         else profiles.filter { profile ->
-            profile.str("name").contains(query, ignoreCase = true) ||
-                profile.str("account").contains(query, ignoreCase = true) ||
-                profile.str("agent").contains(query, ignoreCase = true) ||
-                profile.str("group").contains(query, ignoreCase = true)
+            profile.name.contains(query, ignoreCase = true) ||
+                profile.account.contains(query, ignoreCase = true) ||
+                profile.agent.contains(query, ignoreCase = true) ||
+                profile.group.orEmpty().contains(query, ignoreCase = true)
         }
     }
     SettingsPage("Profiles", back, trailing = {
@@ -56,7 +56,7 @@ internal fun ProfilesScreen(gateway: Gateway, back: () -> Unit, open: (String) -
             else -> Box(Modifier.size(Size.row), Alignment.Center) { Icon("plus", Size.iconAlone, look.faint) }
         }
     }) {
-        if (summary?.bool("search_profiles") == true || typed.isNotEmpty()) {
+        if (summary.searchProfiles || typed.isNotEmpty()) {
             FilterField("Search profiles", typed, hasIcon = true) { typed = it }
         }
         if (profiles.isEmpty()) {
@@ -70,15 +70,15 @@ internal fun ProfilesScreen(gateway: Gateway, back: () -> Unit, open: (String) -
         SettingsGroup {
             for (profile in shown) {
                 Setting(
-                    profile.str("name"), profile.str("says"),
-                    isEmphasized = profile.bool("is_low"), tag = profile.str("group"),
-                    aloud = profile.str("aloud"),
-                    leading = { Icon(profile.str("icon"), 22.dp, look.code) },
+                    profile.name, profile.says,
+                    isEmphasized = profile.isLow, tag = profile.group.orEmpty(),
+                    aloud = profile.aloud,
+                    leading = { Icon(profile.icon, 22.dp, look.code) },
                     trailing = {
-                        if (profile.bool("needs_you")) StateMark(RowState.NeedsYou)
-                        else if (profile.bool("has_update")) Icon("arrow-up", 14.dp, look.quiet)
+                        if (profile.needsYou) StateMark(RowState.NeedsYou)
+                        else if (profile.hasUpdate) Icon("arrow-up", 14.dp, look.quiet)
                     }
-                ) { open(profile.str("id")) }
+                ) { open(profile.id) }
             }
         }
         if (query.isEmpty()) {
@@ -106,16 +106,16 @@ internal fun NoProfiles(gateway: Gateway, words: String, open: (String) -> Unit)
 }
 
 @Composable
-internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> Unit) {
+internal fun ProfileScreen(gateway: Gateway, profile: ProfileInfo?, back: () -> Unit) {
     if (profile == null) {
         SettingsPage("Profile", back) {}
         return
     }
     val look = LocalLook.current
-    val id = profile.str("id")
-    val name = profile.str("name")
-    val needs = profile.str("sign_in_on")
-    val key = profile.str("key").ifEmpty { null }
+    val id = profile.id
+    val name = profile.name
+    val needs = profile.signInOn.orEmpty()
+    val key = profile.key
     var signingIn by rememberSaveable(id) { mutableStateOf<String?>(null) }
     var pickingModels by rememberSaveable(id) { mutableStateOf(false) }
     var dialog by remember { mutableStateOf<String?>(null) }
@@ -134,7 +134,7 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
         trouble = null
         scope.launch {
             try {
-                gateway.request(json("ask" to ask, "harness" to profile.str("harness")))
+                gateway.request(json("ask" to ask, "harness" to profile.harness))
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -170,7 +170,7 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
         null
     }
 
-    SettingsPage(name, back, profile.str("account"), spacing = 28.dp, trailing = {
+    SettingsPage(name, back, profile.account, spacing = 28.dp, trailing = {
         if (gateway.manages) Box {
             IconButton("ellipsis", "More") { menu = true }
             Menu(menu, { menu = false }, 192.dp) {
@@ -178,13 +178,13 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
                     menu = false
                     dialog = "rename"
                 }
-                if (key != null && !profile.bool("is_oauth_provider")) {
+                if (key != null && !profile.isOauthProvider) {
                     MenuChoice("Replace key…") {
                         menu = false
                         signingIn = ""
                     }
                 }
-                if (profile.bool("can_sign_in_again")) {
+                if (profile.canSignInAgain) {
                     MenuChoice("Sign in again") {
                         menu = false
                         signingIn = needs
@@ -198,19 +198,19 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
             }
         }
     }) {
-        if (!profile.isNull("needs")) {
+        if (profile.needs != null) {
             SettingsGroup {
                 Panel {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         StateMark(RowState.NeedsYou)
-                        Text(profile.str("needs"), Modifier.weight(1f), style = Type.sans(Size.control, FontWeight.Medium), color = look.text)
-                        if (!profile.isNull("sign_in_button")) {
-                            PlainButton(profile.str("sign_in_button")) { signingIn = needs }
+                        Text(profile.needs, Modifier.weight(1f), style = Type.sans(Size.control, FontWeight.Medium), color = look.text)
+                        if (profile.signInButton != null) {
+                            PlainButton(profile.signInButton) { signingIn = needs }
                         }
                     }
                 }
             }
-        } else if (profile.bool("lacks_a_model") && key != null) {
+        } else if (profile.lacksAModel && key != null) {
             SettingsGroup {
                 Panel {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -227,20 +227,20 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
         val used = usage?.rows("profiles")?.find { it.str("id") == id }
         val pace = used?.takeIf { it.rows("windows").isNotEmpty() }?.str("note").orEmpty()
         if (key != null) KeyLimits(gateway, key, pace)
-        profile.obj("limits")?.let { LimitsGroup(it, pace) }
+        profile.limits?.let { LimitsGroup(it, pace) }
         if (used != null) UsedByDay(usage.str("period"), used)
-        val devices = profile.rows("devices")
-        val env = profile.rows("env")
-        val update = profile.obj("agent_update")
+        val devices = profile.devices
+        val env = profile.env
+        val update = profile.agentUpdate
         if (gateway.manages || devices.isNotEmpty() || update != null) RowGroup("Setup") {
-            if (gateway.manages) GroupRow(gateway, profile.str("group"), { dialog = "group" }, ::group)
-            if (devices.isNotEmpty()) FoldingRow("Devices", profile.str("devices_say")) {
-                for (device in devices) DeviceRow(device) { signingIn = device.str("id") }
+            if (gateway.manages) GroupRow(gateway, profile.group.orEmpty(), { dialog = "group" }, ::group)
+            if (devices.isNotEmpty()) FoldingRow("Devices", profile.devicesSay) {
+                for (device in devices) DeviceRow(device) { signingIn = device.id }
             }
             if (update != null) {
-                val isBehind = update.rows("behind").isNotEmpty()
+                val isBehind = update.behind.isNotEmpty()
                 val opens = isBehind || update.wasChecked
-                FoldingRow(update.str("name"), update.str("title"), startsOpen = isBehind, opens = opens) {
+                FoldingRow(update.name, update.title, startsOpen = isBehind, opens = opens) {
                     AgentUpdate(update, isAskingAgent, ::askAgent)
                 }
             }
@@ -249,8 +249,8 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 RowGroup("Environment") {
                     for (entry in env) {
-                        val envKey = entry.str("name")
-                        val envVal = entry.str("value")
+                        val envKey = entry.name
+                        val envVal = entry.value
                         Panel {
                             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Column(
@@ -302,7 +302,7 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
             gateway.ask("remove_profile", "profile" to id)
             back()
         }, removes = true) {
-            Text(profile.str("remove_summary"), style = Type.reading, color = look.quiet)
+            Text(profile.removeSummary, style = Type.reading, color = look.quiet)
         }
     }
     editingEnv?.let { (envKey, envVal) ->
@@ -321,50 +321,47 @@ internal fun ProfileScreen(gateway: Gateway, profile: JSONObject?, back: () -> U
 }
 
 @Composable
-private fun DeviceRow(device: JSONObject, signIn: () -> Unit) {
+private fun DeviceRow(device: ProfileDevice, signIn: () -> Unit) {
     val look = LocalLook.current
     Panel {
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(20.dp), Alignment.Center) { Icon(device.str("icon")) }
+            Box(Modifier.width(20.dp), Alignment.Center) { Icon(device.icon) }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text(device.str("name"), style = Type.sans(Size.control, FontWeight.SemiBold), color = look.text)
-                Text(device.str("detail"), style = Type.control, color = look.quiet)
+                Text(device.name, style = Type.sans(Size.control, FontWeight.SemiBold), color = look.text)
+                Text(device.detail, style = Type.control, color = look.quiet)
             }
-            if (device.bool("signed_in")) Icon("check", color = look.open)
-            else if (device.bool("can_sign_in")) PlainButton("Sign in", action = signIn)
+            if (device.signedIn) Icon("check", color = look.open)
+            else if (device.canSignIn) PlainButton("Sign in", action = signIn)
         }
     }
 }
 
-private val JSONObject.wasChecked get() = str("checked").isNotEmpty() || str("act").isNotEmpty()
+private val AgentUpdateInfo.wasChecked get() = checked.isNotEmpty() || action != null
 
 @Composable
-private fun AgentUpdate(update: JSONObject, isAsking: Boolean, ask: (String) -> Unit) {
+private fun AgentUpdate(update: AgentUpdateInfo, isAsking: Boolean, ask: (String) -> Unit) {
     val look = LocalLook.current
-    val act = update.str("act")
     if (update.wasChecked) Panel {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(update.str("checked"), Modifier.weight(1f), style = Type.control, color = look.quiet)
-            if (act.isNotEmpty()) {
-                val label = when {
-                    act == "update" -> if (isAsking) "Updating…" else "Update now"
-                    else -> if (isAsking) "Checking…" else "Check now"
-                }
-                PlainButton(label) { ask(if (act == "update") "update_agent" else "check_agent") }
+            Text(update.checked, Modifier.weight(1f), style = Type.control, color = look.quiet)
+            when (update.action) {
+                AgentUpdateAction.Update -> PlainButton(if (isAsking) "Updating…" else "Update now") { ask("update_agent") }
+                AgentUpdateAction.Check -> PlainButton(if (isAsking) "Checking…" else "Check now") { ask("check_agent") }
+                null -> {}
             }
         }
     }
-    for (row in update.rows("behind")) {
+    for (row in update.behind) {
         Panel {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(row.str("name"), style = Type.sans(Size.control, FontWeight.SemiBold), color = look.text)
-                    val words = row.str("words")
+                    Text(row.name, style = Type.sans(Size.control, FontWeight.SemiBold), color = look.text)
+                    val words = row.words
                     if (words.isNotEmpty()) {
-                        Text(words, style = Type.control, color = if (row.bool("went_wrong")) look.failed else look.quiet)
+                        Text(words, style = Type.control, color = if (row.wentWrong) look.failed else look.quiet)
                     }
                 }
-                val version = row.str("version")
+                val version = row.version
                 if (version.isNotEmpty()) Text(version, style = Type.code, color = look.quiet)
             }
         }
@@ -408,7 +405,7 @@ private fun GroupRow(gateway: Gateway, chosen: String, new: (() -> Unit)? = null
                     close()
                     choose(null)
                 }
-                for (group in gateway.state.strings("groups")) {
+                for (group in gateway.view.groups) {
                     MenuChoice(group, isOn = group == chosen) {
                         close()
                         choose(group)

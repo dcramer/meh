@@ -3,6 +3,34 @@ enum AccessRevoked: String, Codable, Sendable {
     case removed
 }
 
+struct AgentChoice: Decodable, Hashable, Sendable {
+    var harness: String
+    var icon: String
+    var name: String
+    var siteName: String?
+}
+
+enum AgentUpdateAction: String, Codable, Sendable {
+    case check
+    case update
+}
+
+struct AgentUpdateBehind: Decodable, Hashable, Sendable {
+    var device: String
+    var name: String
+    var version: String
+    var wentWrong: Bool
+    var words: String
+}
+
+struct AgentUpdateInfo: Decodable, Hashable, Sendable {
+    var action: AgentUpdateAction?
+    var behind: [AgentUpdateBehind]
+    var checked: String
+    var name: String
+    var title: String
+}
+
 struct ArchiveQuestion: Decodable, Hashable, Sendable {
     var button: String
     var text: String
@@ -111,6 +139,25 @@ enum ArtifactOverflowAction: Decodable, Hashable, Sendable {
     }
 }
 
+struct AutomationFindingLine: Decodable, Hashable, Sendable {
+    var age: String
+    var aloud: String
+    var automationName: String
+    var canDismiss: Bool
+    var id: String
+    var isError: Bool
+    var ownerName: String
+    var summary: String
+    var thread: String?
+}
+
+struct BillingOptions: Decodable, Hashable, Sendable {
+    var keyNames: String?
+    var keys: [KeyChoice]
+    var oauthProviders: [OAuthProviderChoice]
+    var plans: [PlanChoice]
+}
+
 struct CleanedUp: Decodable, Hashable, Sendable {
     var freed: String
     var threads: [LoadThread]
@@ -121,6 +168,29 @@ struct ClientSwitch: Decodable, Hashable, Sendable {
     var on: Bool
     var scope: String
     var title: String
+}
+
+struct ConnectorInfo: Decodable, Hashable, Sendable {
+    var account: ServiceAccount
+    var address: String
+    var aloud: String
+    var host: String?
+    var icon: String
+    var id: String
+    var isOnTheDevice: Bool
+    var mark: RowState?
+    var name: String
+    var needsYou: Bool
+    var onlyFor: String?
+    var problems: [String]
+    var skills: LinkedSkills?
+    var subtitle: String
+    var usedIn: String?
+}
+
+enum ConversationView: String, Codable, Sendable {
+    case transcript
+    case summary
 }
 
 struct DeviceAction: Decodable, Hashable, Sendable {
@@ -217,6 +287,38 @@ struct DiskPart: Decodable, Hashable, Sendable {
     var name: String
     var share: Double
     var size: String
+}
+
+struct ExtensionInfo: Decodable, Hashable, Sendable {
+    var account: ServiceAccount?
+    var aloud: String
+    var host: String?
+    var icon: String
+    var id: String
+    var isExperimental: Bool
+    var kind: String
+    var mark: RowState?
+    var name: String
+    var needsYou: Bool
+    var pages: [ExtensionPageRef]
+    var problems: [String]
+    var profiles: [ExtensionProfileRef]
+    var setupNote: String?
+    var skills: LinkedSkills?
+    var subtitle: String
+    var usedIn: String?
+}
+
+struct ExtensionPageRef: Decodable, Hashable, Sendable {
+    var extensionId: String
+    var icon: String
+    var name: String
+    var page: String?
+}
+
+struct ExtensionProfileRef: Decodable, Hashable, Sendable {
+    var id: String
+    var name: String
 }
 
 struct FoundGroup: Decodable, Hashable, Sendable {
@@ -364,9 +466,35 @@ struct HiddenRows: Decodable, Hashable, Sendable {
     var state: RowState
 }
 
+struct KeyChoice: Decodable, Hashable, Sendable {
+    var agents: [ProviderAgent]
+    var harness: String?
+    var icon: String
+    var id: String
+    var name: String
+    var needsAName: Bool
+    var says: String
+    var starts: String
+    var title: String
+}
+
 struct LastOpen: Decodable, Hashable, Sendable {
     var isCovered: Bool
     var thread: String?
+}
+
+struct LimitWindow: Decodable, Hashable, Sendable {
+    var left: Double?
+    var low: Bool
+    var name: String
+    var resets: String
+    var saysLeft: String?
+}
+
+struct LinkedSkills: Decodable, Hashable, Sendable {
+    var howMany: String
+    var id: String
+    var needsYou: Bool
 }
 
 struct LoadDay: Decodable, Hashable, Sendable {
@@ -445,18 +573,92 @@ enum MoveDirection: String, Codable, Sendable {
     case down
 }
 
+struct NotificationDay: Decodable, Hashable, Sendable {
+    var lines: [NotificationLine]
+    var name: String
+}
+
+struct NotificationHistory: Decodable, Hashable, Sendable {
+    var canClear: Bool
+    var complete: Bool
+    var days: [NotificationDay]
+    var endsWith: String?
+    var isSecurity: Bool
+}
+
+struct NotificationLine: Decodable, Hashable, Sendable {
+    var age: String
+    var aloud: String
+    var canPutBack: Bool
+    var canRead: Bool
+    var canRestore: Bool
+    var detail: String
+    var icon: String
+    var id: String
+    var isUnread: Bool
+    var logo: String?
+    var security: SecurityEntry?
+    var state: RowState
+    var takesAClick: Bool
+    var thread: String?
+    var title: String
+    var tone: Tone?
+    var version: String?
+    var within: String?
+    var words: String?
+}
+
+struct OAuthProviderChoice: Decodable, Hashable, Sendable {
+    var agents: [ProviderAgent]
+    var allowsKey: Bool
+    var icon: String
+    var id: String
+    var name: String
+    var needsAName: Bool
+    var says: String
+}
+
 struct PhoneView: Decodable, Hashable, Sendable {
+    var agentChoices: [AgentChoice]
+    var allQuiet: String
     var artifactGlyphs: [String]
+    var automationFindings: [AutomationFindingLine]
+    var billingOptions: BillingOptions
+    var canAdmin: Bool
+    var canCreateSpace: Bool
+    var canOperate: Bool
+    var connectors: [ConnectorInfo]
+    var conversationView: ConversationView
     var devices: DeviceList
+    var extensions: [ExtensionInfo]
+    var greeting: String
+    var groups: [String]
+    var history: NotificationHistory?
+    var illustration: String
     var last: LastOpen?
+    var manages: Bool
+    var newNeedsProject: Bool
+    var news: RowState?
     var pageGroups: [SidebarPageGroup]
     var pages: [SidebarPage]
     var pinnedArtifacts: [PinnedArtifact]
+    var profiles: [ProfileInfo]
     var projects: [ProjectInfo]
+    var pushRelay: Bool
     var sections: [SidebarSection]
+    var settings: SettingsSummary
+    var signIns: [String]
+    var skillSources: [SkillSourceInfo]
+    var synced: Bool
     var threads: [String: ThreadInfo]
+    var todos: [Todo]
     var unpinnedPagesUnread: UnreadTone?
+    var unread: [NotificationLine]
+    var updates: [UpdateLine]
+    var updating: UpdateMark?
     var waiting: [String]
+    var words: [SpeechWord]
+    var workers: Int
 }
 
 struct PinnedArtifact: Decodable, Hashable, Sendable {
@@ -464,6 +666,64 @@ struct PinnedArtifact: Decodable, Hashable, Sendable {
     var id: String
     var menu: [[ArtifactMenuItem]]
     var name: String
+}
+
+struct PlanChoice: Decodable, Hashable, Sendable {
+    var detail: String
+    var harness: String
+    var icon: String
+    var method: SignInMethod
+    var name: String
+}
+
+struct ProfileDevice: Decodable, Hashable, Sendable {
+    var canSignIn: Bool
+    var detail: String
+    var icon: String
+    var id: String
+    var name: String
+    var signedIn: Bool
+}
+
+struct ProfileEnvVar: Decodable, Hashable, Sendable {
+    var name: String
+    var value: String
+}
+
+struct ProfileInfo: Decodable, Hashable, Sendable {
+    var account: String
+    var agent: String
+    var agentUpdate: AgentUpdateInfo?
+    var aloud: String
+    var canSignInAgain: Bool
+    var devices: [ProfileDevice]
+    var devicesSay: String
+    var env: [ProfileEnvVar]
+    var group: String?
+    var harness: String
+    var hasUpdate: Bool
+    var icon: String
+    var id: String
+    var isLow: Bool
+    var isOauthProvider: Bool
+    var key: String?
+    var lacksAModel: Bool
+    var limits: ProfileLimits?
+    var name: String
+    var needs: String?
+    var needsYou: Bool
+    var provider: String?
+    var removeSummary: String
+    var same: [String]
+    var says: String
+    var signInButton: String?
+    var signInMethod: SignInMethod?
+    var signInOn: String?
+}
+
+struct ProfileLimits: Decodable, Hashable, Sendable {
+    var note: String?
+    var windows: [LimitWindow]
 }
 
 enum ProjectIcon: Decodable, Hashable, Sendable {
@@ -503,6 +763,29 @@ struct ProjectInfo: Decodable, Hashable, Sendable {
     var name: String
 }
 
+struct Proof: Decodable, Hashable, Sendable {
+    var name: String
+    var text: [ProofLine]
+    var word: String
+}
+
+struct ProofLine: Decodable, Hashable, Sendable {
+    var mark: ProofMark
+    var text: String
+}
+
+enum ProofMark: String, Codable, Sendable {
+    case added
+    case removed
+    case same
+}
+
+struct ProviderAgent: Decodable, Hashable, Sendable {
+    var harness: String
+    var icon: String
+    var name: String
+}
+
 struct PullRequest: Decodable, Hashable, Sendable {
     var icon: String
     var isOpen: Bool
@@ -520,6 +803,16 @@ struct PullRequests: Decodable, Hashable, Sendable {
     var says: String
     var tone: Tone
     var words: String
+}
+
+struct ReviewableSkill: Decodable, Hashable, Sendable {
+    var from: String
+    var hasChanged: Bool
+    var id: String
+    var isOn: Bool
+    var name: String
+    var source: String
+    var takesAll: Bool
 }
 
 struct RowMove: Decodable, Hashable, Sendable {
@@ -543,6 +836,62 @@ struct SearchResults: Decodable, Hashable, Sendable {
     var typed: String
 }
 
+struct SecurityEntry: Decodable, Hashable, Sendable {
+    var hasMore: Bool
+    var proof: [Proof]
+    var summary: String?
+    var thread: String?
+}
+
+struct ServiceAccount: Decodable, Hashable, Sendable {
+    var about: String
+    var desktopNote: String?
+    var doing: String?
+    var inBrowser: Bool
+    var isChecking: Bool
+    var main: ServiceOffer?
+    var more: [ServiceOffer]
+    var needsYou: Bool
+    var owner: String
+    var words: String
+}
+
+enum ServiceAction: Decodable, Hashable, Sendable {
+    case signIn
+    case switchAccount
+    case signOut
+    case check
+    case addKey
+    case setKey(name: String)
+
+    private enum Key: CodingKey {
+        case name, type
+    }
+
+    init(from decoder: any Decoder) throws {
+        let its = try decoder.container(keyedBy: Key.self)
+        let type = try its.decode(String.self, forKey: .type)
+        switch type {
+        case "sign_in": self = .signIn
+        case "switch_account": self = .switchAccount
+        case "sign_out": self = .signOut
+        case "check": self = .check
+        case "add_key": self = .addKey
+        case "set_key":
+            self = .setKey(
+                name: try its.decode(String.self, forKey: .name)
+            )
+        default:
+            throw DecodingError.dataCorruptedError(forKey: .type, in: its, debugDescription: "ServiceAction has no \(type)")
+        }
+    }
+}
+
+struct ServiceOffer: Decodable, Hashable, Sendable {
+    var action: ServiceAction
+    var label: String
+}
+
 enum SettingsPage: String, Codable, Sendable {
     case general
     case devices
@@ -550,6 +899,21 @@ enum SettingsPage: String, Codable, Sendable {
     case connectors
     case skills
     case extensions
+}
+
+struct SettingsSummary: Decodable, Hashable, Sendable {
+    var connectorsNeedsYou: Bool
+    var devicesNeedsYou: Bool
+    var extensionsNeedsYou: Bool
+    var notifyFinished: Bool
+    var profilesNeedsYou: Bool
+    var searchConnectors: Bool
+    var searchDevices: Bool
+    var searchExtensions: Bool
+    var searchProfiles: Bool
+    var searchSkills: Bool
+    var skillsNeedsYou: Bool
+    var skillsSay: String
 }
 
 struct SidebarArtifact: Decodable, Hashable, Sendable {
@@ -610,6 +974,61 @@ struct SignInButton: Decodable, Hashable, Sendable {
     var to: String
 }
 
+enum SignInMethod: String, Codable, Sendable {
+    case subscription
+    case plan
+    case key
+    case cloud
+    case provider
+    case providerOauth = "provider_oauth"
+}
+
+struct SkillSourceInfo: Decodable, Hashable, Sendable {
+    var aloud: String
+    var checked: String?
+    var detail: String
+    var hasMore: Bool
+    var howMany: String
+    var icon: String
+    var id: String
+    var isLoud: Bool
+    var isReading: Bool
+    var name: String
+    var needsYou: Bool
+    var onCount: Int
+    var onlyFor: String?
+    var owner: SkillSourceOwner?
+    var search: Bool
+    var skills: [SkillSourceSkill]
+    var takesAll: Bool
+    var trouble: String?
+}
+
+enum SkillSourceKind: String, Codable, Sendable {
+    case connector
+    case `extension`
+}
+
+struct SkillSourceOwner: Decodable, Hashable, Sendable {
+    var id: String
+    var kind: SkillSourceKind
+    var label: String
+}
+
+struct SkillSourceSkill: Decodable, Hashable, Sendable {
+    var about: String
+    var canToggle: Bool
+    var cantUse: Bool
+    var id: String
+    var isDownloading: Bool
+    var isOn: Bool
+    var name: String
+    var needsReview: Bool
+    var review: ReviewableSkill?
+    var says: String?
+    var sum: String?
+}
+
 struct SpaceInfo: Decodable, Hashable, Sendable {
     var deviceIcon: String
     var deviceName: String
@@ -619,6 +1038,11 @@ struct SpaceInfo: Decodable, Hashable, Sendable {
     var notice: String?
     var picksItsModel: Bool
     var unavailable: String?
+}
+
+struct SpeechWord: Decodable, Hashable, Sendable {
+    var heardAs: [String]
+    var word: String
 }
 
 enum Standing: Decodable, Hashable, Sendable {
@@ -755,6 +1179,19 @@ struct ThreadMenuItem: Decodable, Hashable, Sendable {
     var name: String
 }
 
+struct Todo: Decodable, Hashable, Sendable {
+    var actions: [DeviceAction]
+    var canWait: Bool
+    var icon: String
+    var inBrowser: Bool
+    var isWarning: Bool
+    var key: String
+    var openDevices: Bool
+    var proof: [Proof]
+    var signIn: String?
+    var words: String
+}
+
 enum Tone: String, Codable, Sendable {
     case quiet
     case open
@@ -768,4 +1205,26 @@ enum UnreadTone: String, Codable, Sendable {
     case warn
     case good
     case news
+}
+
+struct UpdateLine: Decodable, Hashable, Sendable {
+    var aloud: String
+    var key: String
+    var logo: String
+    var name: String
+    var share: Double?
+    var stage: UpdateStage
+    var status: String
+    var version: String?
+}
+
+enum UpdateMark: String, Codable, Sendable {
+    case turning
+    case waiting
+}
+
+enum UpdateStage: String, Codable, Sendable {
+    case waiting
+    case going
+    case done
 }

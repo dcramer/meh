@@ -19,6 +19,7 @@ use meh_link::{
     disruption::what_turning_off_stops,
     shared::State,
 };
+use meh_phone_api::ProfileLimits;
 use meh_proto::id::KeyId;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -168,7 +169,7 @@ fn family(its: &FamilyRow) -> Value {
     })
 }
 
-fn limits_of(index: &Index, key: KeyId, now_ms: u64) -> Option<Value> {
+fn limits_of(index: &Index, key: KeyId, now_ms: u64) -> Option<ProfileLimits> {
     let (id, profile) = index.state.paid_with(key).next()?;
     if index.state.pays_per_use(profile) {
         return None;
@@ -176,13 +177,13 @@ fn limits_of(index: &Index, key: KeyId, now_ms: u64) -> Option<Value> {
     let its = limits::limits(index, *id, &[], now_ms);
     let windows = windows(&its);
     let note = windows.is_empty().then_some(its.about);
-    Some(json!({"windows": windows, "note": note}))
+    Some(ProfileLimits { windows, note })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::profiles::{list, listed_as, ways_to_pay};
+    use crate::profiles::{billing_options, list, listed_as};
     use meh_client::client_state::Stores;
     use meh_client_mock::{Mock, Pacing, Scenario};
     use meh_proto::extension::{InstalledExtension, Package};
@@ -204,7 +205,7 @@ mod tests {
     async fn a_key_is_one_profile_whichever_agent_uses_it() {
         let board = board().await;
         let (index, key) = (&board.index, the_key(&board.index.state));
-        let all = list(index);
+        let all: Vec<_> = list(index).iter().map(|its| json!(its)).collect();
         let its: Vec<_> = all.iter().filter(|its| !its["key"].is_null()).collect();
         assert_eq!(its.len(), 1);
         assert_eq!(its[0]["icon"], "openrouter");
@@ -253,7 +254,7 @@ mod tests {
         board.index.beneath(|its| {
             its.state.extensions.insert("openrouter".to_owned(), plan);
         });
-        let its = limits_of(&board.index, key, 0).unwrap();
+        let its = json!(limits_of(&board.index, key, 0));
         assert_eq!(its["note"], "Limits aren't available yet.");
         assert_eq!(its["windows"], json!([]));
     }
@@ -311,20 +312,20 @@ mod tests {
             }
         });
         let all = list(&index);
-        let its = all.iter().find(|its| !its["key"].is_null()).unwrap();
-        assert_eq!(its["needs"], Value::Null);
+        let its = all.iter().find(|its| its.key.is_some()).unwrap();
+        assert_eq!(its.needs, None);
     }
 
     #[tokio::test]
     async fn a_second_key_needs_a_name() {
         let board = board().await;
-        let ways = ways_to_pay(&board.index.state);
+        let ways = json!(billing_options(&board.index.state));
         let keys = ways["keys"].as_array().unwrap();
         let last = keys.last().unwrap();
         assert_eq!(last["title"], "Add another OpenRouter key");
         assert_eq!(last["needs_a_name"], true);
         assert_eq!(last["harness"], Value::Null);
         assert_eq!(keys[0]["harness"], "claude");
-        assert_eq!(ways["plans"][0]["by"], "subscription");
+        assert_eq!(ways["plans"][0]["method"], "subscription");
     }
 }

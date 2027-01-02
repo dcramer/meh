@@ -55,17 +55,59 @@ internal inline fun <reified T : Enum<T>> T.sentAs(): String = serializer<T>().d
 internal fun rowState(name: String): RowState? = enumNamed<RowState>(name)
 
 private val noView = PhoneView(
+    agentChoices = emptyList(),
+    allQuiet = "",
+    automationFindings = emptyList(),
+    billingOptions = BillingOptions(keyNames = null, keys = emptyList(), oauthProviders = emptyList(), plans = emptyList()),
+    canAdmin = false,
+    canCreateSpace = false,
+    canOperate = true,
+    connectors = emptyList(),
+    conversationView = ConversationView.Summary,
     devices = DeviceList(devices = emptyList(), isOld = false, says = ""),
+    extensions = emptyList(),
+    greeting = "",
+    groups = emptyList(),
+    history = null,
+    illustration = "",
     last = null,
+    manages = false,
+    newNeedsProject = false,
+    news = null,
     pageGroups = emptyList(),
     pages = emptyList(),
     pinnedArtifacts = emptyList(),
+    profiles = emptyList(),
     projects = emptyList(),
+    pushRelay = false,
     sections = emptyList(),
+    settings = SettingsSummary(
+        connectorsNeedsYou = false,
+        devicesNeedsYou = false,
+        extensionsNeedsYou = false,
+        notifyFinished = true,
+        profilesNeedsYou = false,
+        searchConnectors = false,
+        searchDevices = false,
+        searchExtensions = false,
+        searchProfiles = false,
+        searchSkills = false,
+        skillsNeedsYou = false,
+        skillsSay = ""
+    ),
+    signIns = emptyList(),
+    skillSources = emptyList(),
+    synced = false,
     threads = emptyMap(),
+    todos = emptyList(),
     unpinnedPagesUnread = null,
+    artifactGlyphs = emptyList(),
+    unread = emptyList(),
+    updates = emptyList(),
+    updating = null,
     waiting = emptyList(),
-    artifactGlyphs = emptyList()
+    words = emptyList(),
+    workers = 0
 )
 
 data class SyncNote(val words: String, val isUpdating: Boolean)
@@ -128,8 +170,9 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     var liveReady by mutableStateOf(false)
     var panelReady by mutableStateOf(false)
     var usage by mutableStateOf<JSONObject?>(null)
-    var view by mutableStateOf(noView)
+    var view by mutableStateOf(noView, referentialEqualityPolicy())
         private set
+    val hasView get() = view !== noView
     val devices get() = view.devices
     var deviceLoad by mutableStateOf<DeviceLoad?>(null)
         private set
@@ -148,8 +191,6 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     val lock = PhoneLock(this)
     val speech = Speech(this)
     val notifications = Notifications(this)
-    var state by mutableStateOf(JSONObject())
-        private set
     var standing by mutableStateOf<Standing?>(null)
         private set
     var shutOut by mutableStateOf<AccessRevoked?>(null)
@@ -195,10 +236,10 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         Standing.Connecting, Standing.Online, is Standing.Offline, is Standing.Suspended -> true
         null, Standing.Unpaired, is Standing.Removed, is Standing.TooOld -> false
     }
-    val newNeedsProject get() = state.bool("new_needs_project")
-    val canOperate get() = !state.has("can_operate") || state.bool("can_operate")
-    val canAdmin get() = state.bool("can_admin")
-    val canCreateSpace get() = state.bool("can_create_space")
+    val newNeedsProject get() = view.newNeedsProject
+    val canOperate get() = view.canOperate
+    val canAdmin get() = view.canAdmin
+    val canCreateSpace get() = view.canCreateSpace
     var spaceForm by mutableStateOf<JSONObject?>(null)
         private set
     var permissionSheet by mutableStateOf<JSONObject?>(null)
@@ -449,11 +490,8 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
 
     fun startConnectSignIn() = ask("start_connect_sign_in")
 
-    fun act(act: JSONObject, owner: String) {
-        val its = json("kind" to act.str("kind"))
-        if (!act.isNull("name")) its.put("name", act.str("name"))
-        ask("act_on_service", "owner" to owner, "act" to its)
-    }
+    fun act(action: ServiceAction, owner: String) =
+        ask("act_on_service", "owner" to owner, "act" to JSONObject(phoneJson.encodeToString(action)))
 
     fun lookAtService(owner: String?) {
         if (owner != servicePage?.str("owner")) servicePage = null
@@ -867,10 +905,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
                 java.io.File(context.cacheDir, "camera").deleteRecursively()
                 gatewayEpoch++
             }
-            "view" -> {
-                state = event
-                notifications.refresh()
-            }
+            "view" -> notifications.refresh()
             "lock" -> lock.hear(event)
             "alert" -> notifications.alert(event)
             "speech_model" -> speech.hearChoice(event)
@@ -1079,7 +1114,6 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         agentSignIn = null
         providerSignIn = null
         screens = null
-        state = JSONObject()
         spaceForm = null
         permissionSheet = null
         start = null

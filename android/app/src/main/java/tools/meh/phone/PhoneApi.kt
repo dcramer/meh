@@ -10,6 +10,38 @@ enum class AccessRevoked {
 }
 
 @Serializable
+data class AgentChoice(
+    val harness: String,
+    val icon: String,
+    val name: String,
+    @SerialName("site_name") val siteName: String?
+)
+
+@Serializable
+enum class AgentUpdateAction {
+    @SerialName("check") Check,
+    @SerialName("update") Update,
+}
+
+@Serializable
+data class AgentUpdateBehind(
+    val device: String,
+    val name: String,
+    val version: String,
+    @SerialName("went_wrong") val wentWrong: Boolean,
+    val words: String
+)
+
+@Serializable
+data class AgentUpdateInfo(
+    val action: AgentUpdateAction?,
+    val behind: List<AgentUpdateBehind>,
+    val checked: String,
+    val name: String,
+    val title: String
+)
+
+@Serializable
 data class ArchiveQuestion(
     val button: String,
     val text: String,
@@ -129,6 +161,27 @@ sealed interface ArtifactOverflowAction {
 }
 
 @Serializable
+data class AutomationFindingLine(
+    val age: String,
+    val aloud: String,
+    @SerialName("automation_name") val automationName: String,
+    @SerialName("can_dismiss") val canDismiss: Boolean,
+    val id: String,
+    @SerialName("is_error") val isError: Boolean,
+    @SerialName("owner_name") val ownerName: String,
+    val summary: String,
+    val thread: String?
+)
+
+@Serializable
+data class BillingOptions(
+    @SerialName("key_names") val keyNames: String?,
+    val keys: List<KeyChoice>,
+    @SerialName("oauth_providers") val oauthProviders: List<OAuthProviderChoice>,
+    val plans: List<PlanChoice>
+)
+
+@Serializable
 data class CleanedUp(
     val freed: String,
     val threads: List<LoadThread>
@@ -141,6 +194,31 @@ data class ClientSwitch(
     val scope: String,
     val title: String
 )
+
+@Serializable
+data class ConnectorInfo(
+    val account: ServiceAccount,
+    val address: String,
+    val aloud: String,
+    val host: String?,
+    val icon: String,
+    val id: String,
+    @SerialName("is_on_the_device") val isOnTheDevice: Boolean,
+    val mark: RowState?,
+    val name: String,
+    @SerialName("needs_you") val needsYou: Boolean,
+    @SerialName("only_for") val onlyFor: String?,
+    val problems: List<String>,
+    val skills: LinkedSkills?,
+    val subtitle: String,
+    @SerialName("used_in") val usedIn: String?
+)
+
+@Serializable
+enum class ConversationView {
+    @SerialName("transcript") Transcript,
+    @SerialName("summary") Summary,
+}
 
 @Serializable
 data class DeviceAction(
@@ -237,6 +315,41 @@ data class DiskPart(
     val name: String,
     val share: Double,
     val size: String
+)
+
+@Serializable
+data class ExtensionInfo(
+    val account: ServiceAccount?,
+    val aloud: String,
+    val host: String?,
+    val icon: String,
+    val id: String,
+    @SerialName("is_experimental") val isExperimental: Boolean,
+    val kind: String,
+    val mark: RowState?,
+    val name: String,
+    @SerialName("needs_you") val needsYou: Boolean,
+    val pages: List<ExtensionPageRef>,
+    val problems: List<String>,
+    val profiles: List<ExtensionProfileRef>,
+    @SerialName("setup_note") val setupNote: String?,
+    val skills: LinkedSkills?,
+    val subtitle: String,
+    @SerialName("used_in") val usedIn: String?
+)
+
+@Serializable
+data class ExtensionPageRef(
+    @SerialName("extension_id") val extensionId: String,
+    val icon: String,
+    val name: String,
+    val page: String?
+)
+
+@Serializable
+data class ExtensionProfileRef(
+    val id: String,
+    val name: String
 )
 
 @Serializable
@@ -383,9 +496,38 @@ data class HiddenRows(
 )
 
 @Serializable
+data class KeyChoice(
+    val agents: List<ProviderAgent>,
+    val harness: String?,
+    val icon: String,
+    val id: String,
+    val name: String,
+    @SerialName("needs_a_name") val needsAName: Boolean,
+    val says: String,
+    val starts: String,
+    val title: String
+)
+
+@Serializable
 data class LastOpen(
     @SerialName("is_covered") val isCovered: Boolean,
     val thread: String?
+)
+
+@Serializable
+data class LimitWindow(
+    val left: Double?,
+    val low: Boolean,
+    val name: String,
+    val resets: String,
+    @SerialName("says_left") val saysLeft: String?
+)
+
+@Serializable
+data class LinkedSkills(
+    @SerialName("how_many") val howMany: String,
+    val id: String,
+    @SerialName("needs_you") val needsYou: Boolean
 )
 
 @Serializable
@@ -476,18 +618,96 @@ enum class MoveDirection {
 }
 
 @Serializable
+data class NotificationDay(
+    val lines: List<NotificationLine>,
+    val name: String
+)
+
+@Serializable
+data class NotificationHistory(
+    @SerialName("can_clear") val canClear: Boolean,
+    val complete: Boolean,
+    val days: List<NotificationDay>,
+    @SerialName("ends_with") val endsWith: String?,
+    @SerialName("is_security") val isSecurity: Boolean
+)
+
+@Serializable
+data class NotificationLine(
+    val age: String,
+    val aloud: String,
+    @SerialName("can_put_back") val canPutBack: Boolean,
+    @SerialName("can_read") val canRead: Boolean,
+    @SerialName("can_restore") val canRestore: Boolean,
+    val detail: String,
+    val icon: String,
+    val id: String,
+    @SerialName("is_unread") val isUnread: Boolean,
+    val logo: String?,
+    val security: SecurityEntry?,
+    val state: RowState,
+    @SerialName("takes_a_click") val takesAClick: Boolean,
+    val thread: String?,
+    val title: String,
+    val tone: Tone?,
+    val version: String?,
+    val within: String?,
+    val words: String?
+)
+
+@Serializable
+data class OAuthProviderChoice(
+    val agents: List<ProviderAgent>,
+    @SerialName("allows_key") val allowsKey: Boolean,
+    val icon: String,
+    val id: String,
+    val name: String,
+    @SerialName("needs_a_name") val needsAName: Boolean,
+    val says: String
+)
+
+@Serializable
 data class PhoneView(
+    @SerialName("agent_choices") val agentChoices: List<AgentChoice>,
+    @SerialName("all_quiet") val allQuiet: String,
     @SerialName("artifact_glyphs") val artifactGlyphs: List<String>,
+    @SerialName("automation_findings") val automationFindings: List<AutomationFindingLine>,
+    @SerialName("billing_options") val billingOptions: BillingOptions,
+    @SerialName("can_admin") val canAdmin: Boolean,
+    @SerialName("can_create_space") val canCreateSpace: Boolean,
+    @SerialName("can_operate") val canOperate: Boolean,
+    val connectors: List<ConnectorInfo>,
+    @SerialName("conversation_view") val conversationView: ConversationView,
     val devices: DeviceList,
+    val extensions: List<ExtensionInfo>,
+    val greeting: String,
+    val groups: List<String>,
+    val history: NotificationHistory?,
+    val illustration: String,
     val last: LastOpen?,
+    val manages: Boolean,
+    @SerialName("new_needs_project") val newNeedsProject: Boolean,
+    val news: RowState?,
     @SerialName("page_groups") val pageGroups: List<SidebarPageGroup>,
     val pages: List<SidebarPage>,
     @SerialName("pinned_artifacts") val pinnedArtifacts: List<PinnedArtifact>,
+    val profiles: List<ProfileInfo>,
     val projects: List<ProjectInfo>,
+    @SerialName("push_relay") val pushRelay: Boolean,
     val sections: List<SidebarSection>,
+    val settings: SettingsSummary,
+    @SerialName("sign_ins") val signIns: List<String>,
+    @SerialName("skill_sources") val skillSources: List<SkillSourceInfo>,
+    val synced: Boolean,
     val threads: Map<String, ThreadInfo>,
+    val todos: List<Todo>,
     @SerialName("unpinned_pages_unread") val unpinnedPagesUnread: UnreadTone?,
-    val waiting: List<String>
+    val unread: List<NotificationLine>,
+    val updates: List<UpdateLine>,
+    val updating: UpdateMark?,
+    val waiting: List<String>,
+    val words: List<SpeechWord>,
+    val workers: Long
 )
 
 @Serializable
@@ -496,6 +716,69 @@ data class PinnedArtifact(
     val id: String,
     val menu: List<List<ArtifactMenuItem>>,
     val name: String
+)
+
+@Serializable
+data class PlanChoice(
+    val detail: String,
+    val harness: String,
+    val icon: String,
+    val method: SignInMethod,
+    val name: String
+)
+
+@Serializable
+data class ProfileDevice(
+    @SerialName("can_sign_in") val canSignIn: Boolean,
+    val detail: String,
+    val icon: String,
+    val id: String,
+    val name: String,
+    @SerialName("signed_in") val signedIn: Boolean
+)
+
+@Serializable
+data class ProfileEnvVar(
+    val name: String,
+    val value: String
+)
+
+@Serializable
+data class ProfileInfo(
+    val account: String,
+    val agent: String,
+    @SerialName("agent_update") val agentUpdate: AgentUpdateInfo?,
+    val aloud: String,
+    @SerialName("can_sign_in_again") val canSignInAgain: Boolean,
+    val devices: List<ProfileDevice>,
+    @SerialName("devices_say") val devicesSay: String,
+    val env: List<ProfileEnvVar>,
+    val group: String?,
+    val harness: String,
+    @SerialName("has_update") val hasUpdate: Boolean,
+    val icon: String,
+    val id: String,
+    @SerialName("is_low") val isLow: Boolean,
+    @SerialName("is_oauth_provider") val isOauthProvider: Boolean,
+    val key: String?,
+    @SerialName("lacks_a_model") val lacksAModel: Boolean,
+    val limits: ProfileLimits?,
+    val name: String,
+    val needs: String?,
+    @SerialName("needs_you") val needsYou: Boolean,
+    val provider: String?,
+    @SerialName("remove_summary") val removeSummary: String,
+    val same: List<String>,
+    val says: String,
+    @SerialName("sign_in_button") val signInButton: String?,
+    @SerialName("sign_in_method") val signInMethod: SignInMethod?,
+    @SerialName("sign_in_on") val signInOn: String?
+)
+
+@Serializable
+data class ProfileLimits(
+    val note: String?,
+    val windows: List<LimitWindow>
 )
 
 @Serializable
@@ -528,6 +811,33 @@ data class ProjectInfo(
 )
 
 @Serializable
+data class Proof(
+    val name: String,
+    val text: List<ProofLine>,
+    val word: String
+)
+
+@Serializable
+data class ProofLine(
+    val mark: ProofMark,
+    val text: String
+)
+
+@Serializable
+enum class ProofMark {
+    @SerialName("added") Added,
+    @SerialName("removed") Removed,
+    @SerialName("same") Same,
+}
+
+@Serializable
+data class ProviderAgent(
+    val harness: String,
+    val icon: String,
+    val name: String
+)
+
+@Serializable
 data class PullRequest(
     val icon: String,
     @SerialName("is_open") val isOpen: Boolean,
@@ -546,6 +856,17 @@ data class PullRequests(
     val says: String,
     val tone: Tone,
     val words: String
+)
+
+@Serializable
+data class ReviewableSkill(
+    val from: String,
+    @SerialName("has_changed") val hasChanged: Boolean,
+    val id: String,
+    @SerialName("is_on") val isOn: Boolean,
+    val name: String,
+    val source: String,
+    @SerialName("takes_all") val takesAll: Boolean
 )
 
 @Serializable
@@ -573,6 +894,63 @@ data class SearchResults(
 )
 
 @Serializable
+data class SecurityEntry(
+    @SerialName("has_more") val hasMore: Boolean,
+    val proof: List<Proof>,
+    val summary: String?,
+    val thread: String?
+)
+
+@Serializable
+data class ServiceAccount(
+    val about: String,
+    @SerialName("desktop_note") val desktopNote: String?,
+    val doing: String?,
+    @SerialName("in_browser") val inBrowser: Boolean,
+    @SerialName("is_checking") val isChecking: Boolean,
+    val main: ServiceOffer?,
+    val more: List<ServiceOffer>,
+    @SerialName("needs_you") val needsYou: Boolean,
+    val owner: String,
+    val words: String
+)
+
+@Serializable
+sealed interface ServiceAction {
+    @Serializable
+    @SerialName("sign_in")
+    data object SignIn : ServiceAction
+
+    @Serializable
+    @SerialName("switch_account")
+    data object SwitchAccount : ServiceAction
+
+    @Serializable
+    @SerialName("sign_out")
+    data object SignOut : ServiceAction
+
+    @Serializable
+    @SerialName("check")
+    data object Check : ServiceAction
+
+    @Serializable
+    @SerialName("add_key")
+    data object AddKey : ServiceAction
+
+    @Serializable
+    @SerialName("set_key")
+    data class SetKey(
+        val name: String
+    ) : ServiceAction
+}
+
+@Serializable
+data class ServiceOffer(
+    val action: ServiceAction,
+    val label: String
+)
+
+@Serializable
 enum class SettingsPage {
     @SerialName("general") General,
     @SerialName("devices") Devices,
@@ -581,6 +959,22 @@ enum class SettingsPage {
     @SerialName("skills") Skills,
     @SerialName("extensions") Extensions,
 }
+
+@Serializable
+data class SettingsSummary(
+    @SerialName("connectors_needs_you") val connectorsNeedsYou: Boolean,
+    @SerialName("devices_needs_you") val devicesNeedsYou: Boolean,
+    @SerialName("extensions_needs_you") val extensionsNeedsYou: Boolean,
+    @SerialName("notify_finished") val notifyFinished: Boolean,
+    @SerialName("profiles_needs_you") val profilesNeedsYou: Boolean,
+    @SerialName("search_connectors") val searchConnectors: Boolean,
+    @SerialName("search_devices") val searchDevices: Boolean,
+    @SerialName("search_extensions") val searchExtensions: Boolean,
+    @SerialName("search_profiles") val searchProfiles: Boolean,
+    @SerialName("search_skills") val searchSkills: Boolean,
+    @SerialName("skills_needs_you") val skillsNeedsYou: Boolean,
+    @SerialName("skills_say") val skillsSay: String
+)
 
 @Serializable
 data class SidebarArtifact(
@@ -647,6 +1041,66 @@ data class SignInButton(
 )
 
 @Serializable
+enum class SignInMethod {
+    @SerialName("subscription") Subscription,
+    @SerialName("plan") Plan,
+    @SerialName("key") Key,
+    @SerialName("cloud") Cloud,
+    @SerialName("provider") Provider,
+    @SerialName("provider_oauth") ProviderOauth,
+}
+
+@Serializable
+data class SkillSourceInfo(
+    val aloud: String,
+    val checked: String?,
+    val detail: String,
+    @SerialName("has_more") val hasMore: Boolean,
+    @SerialName("how_many") val howMany: String,
+    val icon: String,
+    val id: String,
+    @SerialName("is_loud") val isLoud: Boolean,
+    @SerialName("is_reading") val isReading: Boolean,
+    val name: String,
+    @SerialName("needs_you") val needsYou: Boolean,
+    @SerialName("on_count") val onCount: Long,
+    @SerialName("only_for") val onlyFor: String?,
+    val owner: SkillSourceOwner?,
+    val search: Boolean,
+    val skills: List<SkillSourceSkill>,
+    @SerialName("takes_all") val takesAll: Boolean,
+    val trouble: String?
+)
+
+@Serializable
+enum class SkillSourceKind {
+    @SerialName("connector") Connector,
+    @SerialName("extension") Extension,
+}
+
+@Serializable
+data class SkillSourceOwner(
+    val id: String,
+    val kind: SkillSourceKind,
+    val label: String
+)
+
+@Serializable
+data class SkillSourceSkill(
+    val about: String,
+    @SerialName("can_toggle") val canToggle: Boolean,
+    @SerialName("cant_use") val cantUse: Boolean,
+    val id: String,
+    @SerialName("is_downloading") val isDownloading: Boolean,
+    @SerialName("is_on") val isOn: Boolean,
+    val name: String,
+    @SerialName("needs_review") val needsReview: Boolean,
+    val review: ReviewableSkill?,
+    val says: String?,
+    val sum: String?
+)
+
+@Serializable
 data class SpaceInfo(
     @SerialName("device_icon") val deviceIcon: String,
     @SerialName("device_name") val deviceName: String,
@@ -656,6 +1110,12 @@ data class SpaceInfo(
     val notice: String?,
     @SerialName("picks_its_model") val picksItsModel: Boolean,
     val unavailable: String?
+)
+
+@Serializable
+data class SpeechWord(
+    @SerialName("heard_as") val heardAs: List<String>,
+    val word: String
 )
 
 @Serializable
@@ -800,6 +1260,20 @@ data class ThreadMenuItem(
 )
 
 @Serializable
+data class Todo(
+    val actions: List<DeviceAction>,
+    @SerialName("can_wait") val canWait: Boolean,
+    val icon: String,
+    @SerialName("in_browser") val inBrowser: Boolean,
+    @SerialName("is_warning") val isWarning: Boolean,
+    val key: String,
+    @SerialName("open_devices") val openDevices: Boolean,
+    val proof: List<Proof>,
+    @SerialName("sign_in") val signIn: String?,
+    val words: String
+)
+
+@Serializable
 enum class Tone {
     @SerialName("quiet") Quiet,
     @SerialName("open") Open,
@@ -814,4 +1288,29 @@ enum class UnreadTone {
     @SerialName("warn") Warn,
     @SerialName("good") Good,
     @SerialName("news") News,
+}
+
+@Serializable
+data class UpdateLine(
+    val aloud: String,
+    val key: String,
+    val logo: String,
+    val name: String,
+    val share: Double?,
+    val stage: UpdateStage,
+    val status: String,
+    val version: String?
+)
+
+@Serializable
+enum class UpdateMark {
+    @SerialName("turning") Turning,
+    @SerialName("waiting") Waiting,
+}
+
+@Serializable
+enum class UpdateStage {
+    @SerialName("waiting") Waiting,
+    @SerialName("going") Going,
+    @SerialName("done") Done,
 }

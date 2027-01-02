@@ -17,77 +17,59 @@ use meh_link::{
     servers::quoted,
     shared::ToolOwner,
 };
-use serde::{Deserialize, Serialize};
+use meh_phone_api::{ServiceAction, ServiceOffer};
 use serde_json::{Value, json};
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum ServiceAct {
-    SignIn,
-    SwitchAccount,
-    SignOut,
-    Check,
-    AddKey,
-    SetKey { name: String },
-}
-
-impl ServiceAct {
-    pub fn scope(&self) -> Scope {
-        match self {
-            Self::SignIn | Self::SwitchAccount => Scope::Manage,
-            Self::SignOut | Self::Check | Self::AddKey | Self::SetKey { .. } => Scope::Admin,
-        }
+pub fn scope_of(action: &ServiceAction) -> Scope {
+    match action {
+        ServiceAction::SignIn | ServiceAction::SwitchAccount => Scope::Manage,
+        ServiceAction::SignOut
+        | ServiceAction::Check
+        | ServiceAction::AddKey
+        | ServiceAction::SetKey { .. } => Scope::Admin,
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct Offered {
-    #[serde(flatten)]
-    pub act: ServiceAct,
-    pub words: String,
+fn offer(action: ServiceAction, label: impl Into<String>) -> ServiceOffer {
+    let label = label.into();
+    ServiceOffer { label, action }
 }
 
-impl Offered {
-    fn new(act: ServiceAct, words: impl Into<String>) -> Self {
-        let words = words.into();
-        Self { act, words }
+fn offer_of(act: &Act) -> ServiceOffer {
+    match act {
+        Act::SignIn => offer(ServiceAction::SignIn, "Sign in"),
+        Act::SignInAgain => offer(ServiceAction::SignIn, "Sign in again"),
+        Act::SwitchAccount => offer(ServiceAction::SwitchAccount, "Switch account"),
+        Act::SignOut => offer(ServiceAction::SignOut, "Sign out"),
+        Act::AddKey => offer(ServiceAction::AddKey, "Add a key…"),
+        Act::SetKey(name) => offer(ServiceAction::SetKey { name: name.clone() }, "Set key…"),
+        Act::ChangeKey(name) => offer(ServiceAction::SetKey { name: name.clone() }, "Change key…"),
     }
+}
 
-    fn of(act: &Act) -> Self {
-        match act {
-            Act::SignIn => Self::new(ServiceAct::SignIn, "Sign in"),
-            Act::SignInAgain => Self::new(ServiceAct::SignIn, "Sign in again"),
-            Act::SwitchAccount => Self::new(ServiceAct::SwitchAccount, "Switch account"),
-            Act::SignOut => Self::new(ServiceAct::SignOut, "Sign out"),
-            Act::AddKey => Self::new(ServiceAct::AddKey, "Add a key…"),
-            Act::SetKey(name) => Self::new(ServiceAct::SetKey { name: name.clone() }, "Set key…"),
-            Act::ChangeKey(name) => {
-                Self::new(ServiceAct::SetKey { name: name.clone() }, "Change key…")
-            }
-        }
-    }
-
-    fn in_the_menu(act: &Act) -> Self {
-        let offered = Self::of(act);
-        match act {
-            Act::SetKey(name) => Self {
-                words: format!("Set {}…", quoted(name)),
-                ..offered
-            },
-            _ => offered,
-        }
+fn offer_in_the_menu(act: &Act) -> ServiceOffer {
+    let offered = offer_of(act);
+    match act {
+        Act::SetKey(name) => ServiceOffer {
+            label: format!("Set {}…", quoted(name)),
+            ..offered
+        },
+        _ => offered,
     }
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Offers {
-    pub main: Option<Offered>,
-    pub more: Vec<Offered>,
+    pub main: Option<ServiceOffer>,
+    pub more: Vec<ServiceOffer>,
 }
 
 impl Offers {
-    pub fn has(&self, act: &ServiceAct) -> bool {
-        self.main.iter().chain(&self.more).any(|it| it.act == *act)
+    pub fn has(&self, action: &ServiceAction) -> bool {
+        self.main
+            .iter()
+            .chain(&self.more)
+            .any(|it| it.action == *action)
     }
 }
 
@@ -153,17 +135,17 @@ impl Services<'_> {
             ToolOwner::Extension(_) => !row.problems.is_empty(),
         };
         let check = can_check && !self.is_checking(row);
-        let check = check.then(|| Offered::new(ServiceAct::Check, "Check again"));
+        let check = check.then(|| offer(ServiceAction::Check, "Check again"));
         let switch = acts.iter().filter(|act| **act == Act::SwitchAccount);
         let sign_out = acts.iter().filter(|act| **act == Act::SignOut);
         let others = in_the_menu.iter().filter(|act| Some(*act) != main);
         let more = check
             .into_iter()
-            .chain(switch.chain(sign_out).map(Offered::of))
-            .chain(others.map(Offered::in_the_menu));
-        let may = |it: &Offered| self.may(it.act.scope());
+            .chain(switch.chain(sign_out).map(offer_of))
+            .chain(others.map(offer_in_the_menu));
+        let may = |it: &ServiceOffer| self.may(scope_of(&it.action));
         Offers {
-            main: main.map(Offered::of).filter(may),
+            main: main.map(offer_of).filter(may),
             more: more.filter(may).collect(),
         }
     }
@@ -174,11 +156,11 @@ pub fn signs_in(row: &ConnectorRow) -> bool {
     acts.any(|act| matches!(act, Act::SignIn | Act::SignInAgain))
 }
 
-pub fn offers_key(row: &ConnectorRow, act: &ServiceAct) -> bool {
+pub fn offers_key(row: &ConnectorRow, act: &ServiceAction) -> bool {
     let mut acts = row.way_in.acts.iter().chain(&row.in_the_menu);
     acts.any(|its| match (its, act) {
-        (Act::AddKey, ServiceAct::AddKey) => true,
-        (Act::SetKey(its) | Act::ChangeKey(its), ServiceAct::SetKey { name }) => its == name,
+        (Act::AddKey, ServiceAction::AddKey) => true,
+        (Act::SetKey(its) | Act::ChangeKey(its), ServiceAction::SetKey { name }) => its == name,
         _ => false,
     })
 }
@@ -440,13 +422,13 @@ mod tests {
 
     fn account(state: ConnectorState, its: &Services) -> Value {
         let (index, _) = with(state);
-        settings::connectors(&index, its)[0]["account"].clone()
+        json!(settings::connectors(&index, its)[0].account)
     }
 
     fn words(account: &Value) -> (Option<&str>, Vec<&str>) {
         let more = account["more"].as_array().unwrap().iter();
-        let more = more.map(|it| it["words"].as_str().unwrap());
-        (account["main"]["words"].as_str(), more.collect())
+        let more = more.map(|it| it["label"].as_str().unwrap());
+        (account["main"]["label"].as_str(), more.collect())
     }
 
     #[test]
@@ -455,7 +437,7 @@ mod tests {
         let admin = offers(&Services::for_an_admin());
         let all = vec!["Check again", "Switch account", "Sign out", "Add a key…"];
         assert_eq!(words(&admin), (None, all));
-        assert_eq!(admin["more"][1]["kind"], "switch_account");
+        assert_eq!(admin["more"][1]["action"]["type"], "switch_account");
         let usual = offers(&Services::for_a_phone());
         assert_eq!(words(&usual), (None, vec!["Switch account"]));
         assert_eq!(words(&offers(&Services::that_only_reads())), (None, vec![]));
@@ -469,15 +451,15 @@ mod tests {
     #[test]
     fn only_an_admin_sets_a_key_and_others_hear_where_to() {
         let its = account(wants_a_key(), &Services::for_an_admin());
-        assert_eq!(its["main"]["words"], "Set key…");
-        assert_eq!(its["main"]["name"], KEY);
+        assert_eq!(its["main"]["label"], "Set key…");
+        assert_eq!(its["main"]["action"]["name"], KEY);
         assert_eq!(its["desktop_note"], Value::Null);
         let its = account(wants_a_key(), &Services::for_a_phone());
         assert_eq!(its["main"], Value::Null);
         assert_eq!(its["desktop_note"], "Set the key in the desktop app.");
 
         let its = account(with_a_key(), &Services::for_an_admin());
-        assert_eq!(its["main"]["words"], "Change key…");
+        assert_eq!(its["main"]["label"], "Change key…");
         let its = account(with_a_key(), &Services::for_a_phone());
         assert_eq!(words(&its), (None, vec![]));
         assert_eq!(its["desktop_note"], Value::Null, "nothing waits for it");
@@ -491,7 +473,7 @@ mod tests {
                 in_browser: Some(owner),
                 ..Services::for_an_admin()
             };
-            settings::connectors(&index, &its)[0]["account"].clone()
+            json!(settings::connectors(&index, &its)[0].account)
         };
         let its = in_the_browser(signed_in());
         assert_eq!(words(&its), (None, vec![]));
@@ -526,7 +508,7 @@ mod tests {
         };
         let shown = |its: &Services| {
             let (index, _) = with(broken.clone());
-            settings::connectors(&index, its)[0].clone()
+            json!(settings::connectors(&index, its)[0])
         };
         let its = shown(&Services::for_an_admin());
         assert_eq!(its["problems"], json!(["It timed out"]));

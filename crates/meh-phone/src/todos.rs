@@ -2,15 +2,15 @@ use crate::{sign_ins, thread_info::device_icon as icon};
 use meh_client::{
     harness::agent_icon,
     icons,
-    notifications::History,
+    notifications::{self, History},
     todos::{self, Logo, Row},
 };
 use meh_link::{
     api::{Index, sign_ins::SignInTo, todos::What},
     shared::ToolOwner,
 };
+use meh_phone_api::{Proof, ProofLine, ProofMark, Todo};
 use meh_proto::id::DeviceId;
-use serde_json::{Value, json};
 
 const IN_THE_BROWSER: &str = "Finish in your browser";
 
@@ -34,10 +34,11 @@ fn signs_in_to(row: &Row) -> Option<SignInTo> {
 pub fn view(
     index: &Index,
     own: DeviceId,
+    manages: bool,
     in_browser: Option<ToolOwner>,
     history: Option<&History>,
     now: u64,
-) -> Value {
+) -> Vec<Todo> {
     let rows = todos::rows(index, own).into_iter();
     let rows = rows.filter(|row| history.is_none_or(|all| all.shows(row)));
     let rows = rows.map(|row| {
@@ -63,20 +64,45 @@ pub fn view(
                 )
             })
             && index.may_answer.contains(&own);
-        json!({
-            "key": row.key,
-            "words": if is_in_browser { IN_THE_BROWSER } else { &row.words },
-            "icon": drawing(index, &row.logo),
-            "is_warning": row.logo == Logo::Warning,
-            "sign_in": to.map(sign_ins::id),
-            "in_browser": is_in_browser,
-            "can_wait": row.can_wait(),
-            "actions": actions,
-            "open_devices": can_answer_in_settings,
-            "proof": history.zip(row.copied_key()).map(|(all, of)| all.copied_key(of, now)),
-        })
+        let copied_key = history.zip(row.copied_key());
+        let proof = copied_key.map(|(all, of)| all.copied_key(of, now));
+        Todo {
+            icon: drawing(index, &row.logo),
+            is_warning: row.logo == Logo::Warning,
+            sign_in: to.filter(|_| manages).map(sign_ins::id),
+            in_browser: is_in_browser,
+            can_wait: row.can_wait(),
+            actions,
+            open_devices: can_answer_in_settings,
+            proof: proof_rows(proof.unwrap_or_default()),
+            key: row.key,
+            words: match is_in_browser {
+                true => IN_THE_BROWSER.to_owned(),
+                false => row.words,
+            },
+        }
     });
     rows.collect()
+}
+
+pub fn proof_rows(all: Vec<notifications::Proof>) -> Vec<Proof> {
+    let rows = all.into_iter().map(|its| Proof {
+        name: its.name,
+        word: its.word,
+        text: its.text.into_iter().map(proof_line).collect(),
+    });
+    rows.collect()
+}
+
+fn proof_line(line: notifications::Text) -> ProofLine {
+    ProofLine {
+        mark: match line.mark {
+            notifications::Mark::Added => ProofMark::Added,
+            notifications::Mark::Removed => ProofMark::Removed,
+            notifications::Mark::Same => ProofMark::Same,
+        },
+        text: line.text,
+    }
 }
 
 pub fn whats(index: &Index, own: DeviceId, key: &str) -> Vec<What> {
@@ -90,6 +116,7 @@ pub fn whats(index: &Index, own: DeviceId, key: &str) -> Vec<What> {
 mod tests {
     use super::*;
     use meh_client_mock::{Mock, Pacing, Scenario};
+    use serde_json::{Value, json};
 
     #[tokio::test]
     async fn a_phone_has_a_button_for_what_it_can_do_and_says_the_rest() {
@@ -98,7 +125,7 @@ mod tests {
         let index = link.index().await.unwrap();
         let own = DeviceId::made_at(9);
         let shown = |what: &str, in_browser| {
-            let view = view(&index, own, in_browser, None, 0);
+            let view = json!(view(&index, own, true, in_browser, None, 0));
             let rows = view.as_array().unwrap().iter();
             rows.map(|row| row[what].clone()).collect::<Vec<_>>()
         };
@@ -114,6 +141,9 @@ mod tests {
             .map(Value::is_string)
             .collect();
         assert_eq!(signs_in, [false, true, true]);
+        let to_read = view(&index, own, false, None, None, 0);
+        assert_eq!(to_read.len(), words.len());
+        assert!(to_read.iter().all(|row| row.sign_in.is_none()));
         let to = shown("sign_in", None)[2].clone();
         let Some(SignInTo::Connector { connector }) = sign_ins::named(to.as_str().unwrap()) else {
             panic!("a connector: {to}");

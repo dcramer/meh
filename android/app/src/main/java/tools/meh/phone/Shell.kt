@@ -63,7 +63,7 @@ fun Shell(gateway: Gateway) {
             spaceSheetPresenting = false
         }
     }
-    LaunchedEffect(gateway.state, trail.place) {
+    LaunchedEffect(gateway.view, trail.place) {
         if (trail.place == Place.Empty) {
             val first = Place.first(gateway)
             if (first != Place.Empty) {
@@ -151,7 +151,7 @@ fun Shell(gateway: Gateway) {
         trail.thread?.let { card.openForShot(gateway, it) } ?: choosing.openForShot(gateway.shotOpens)
     }
     val signInProfile = gateway.signIn?.let { signIn ->
-        gateway.state.rows("profiles").find { it.str("id") == signIn.str("profile") }
+        gateway.view.profiles.find { it.id == signIn.str("profile") }
     }
     LaunchedEffect(gateway.signIn, signInProfile) {
         if (gateway.signIn != null && signInProfile == null) gateway.signIn = null
@@ -449,9 +449,9 @@ private fun MainPane(
             }
             Spacer(Modifier.weight(1f))
             val words = when {
-                !gateway.state.bool("synced") -> "Waiting for ${gateway.name.ifEmpty { "your gateway" }}."
+                !gateway.view.synced -> "Waiting for ${gateway.name.ifEmpty { "your gateway" }}."
                 gateway.view.threads.isEmpty() -> "No threads yet."
-                else -> gateway.state.str("all_quiet")
+                else -> gateway.view.allQuiet
             }
             Text(words, color = look.text, style = Type.greeting.copy(fontSize = Size.title))
             if (gateway.canOperate) {

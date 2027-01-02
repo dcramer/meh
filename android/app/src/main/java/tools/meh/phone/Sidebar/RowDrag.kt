@@ -75,13 +75,13 @@ internal class RowDrag(
         val space = over
         if (space == null) moveTo(top)
         isDragging = false
-        val shown = gateway.state
+        val shown = gateway.view
         if (space == null) gateway.ask("drop_in_sidebar", "thread" to threadOf(row), "section" to section, "before" to threadOf(before))
         else gateway.ask("drop_on_space", "thread" to threadOf(row), "space" to threadOf(space))
         settling = scope.launch {
             val slot = slot().takeIf { space == null }
             if (slot != null && !reducesMotion) animate(top, slot.toFloat(), animationSpec = tween(Motion.quick, easing = Motion.curve)) { y, _ -> top = y }
-            snapshotFlow { gateway.state }.first { it !== shown }
+            snapshotFlow { gateway.view !== shown }.first { it }
             end()
         }
     }

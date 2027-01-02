@@ -10,11 +10,8 @@ struct TodoRow: View {
     @Environment(Gateway.self) private var gateway
     @Environment(\.look) private var look
 
-    private var proof: [Proof] { row.proof ?? [] }
-    private var actions: [DeviceAction] { row.actions ?? [] }
-
     private var ground: UnevenRoundedRectangle {
-        let (top, bottom) = (isFirst ? Rounded.popup : 0, isLast && proof.isEmpty ? Rounded.popup : 0)
+        let (top, bottom) = (isFirst ? Rounded.popup : 0, isLast && row.proof.isEmpty ? Rounded.popup : 0)
         return UnevenRoundedRectangle(
             topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom, topTrailingRadius: top)
     }
@@ -26,8 +23,8 @@ struct TodoRow: View {
                     if let confirmRemove { gateway.deviceAction(confirmRemove) }
                 }
             }
-        if !proof.isEmpty {
-            ProofRows(proof: proof, hasMore: false, shape: Rectangle())
+        if !row.proof.isEmpty {
+            ProofRows(proof: row.proof, hasMore: false, shape: Rectangle())
                 .listedRow(isFirst: false, isLast: isLast)
                 .modifier(InList())
         }
@@ -49,9 +46,9 @@ struct TodoRow: View {
                 } else if let to = row.signIn {
                     PlainButton(words: "Sign in", name: "Sign in, \(row.words)") { gateway.signIn(to) }
                         .accessibilityLabel("Sign in, \(row.words)")
-                } else if !actions.isEmpty {
+                } else if !row.actions.isEmpty {
                     HStack(spacing: 8) {
-                        ForEach(actions, id: \.self) { action in
+                        ForEach(row.actions, id: \.self) { action in
                             PlainButton(words: action.label, name: "\(action.label), \(row.words)") {
                                 if action.command == .remove {
                                     confirmRemove = action
@@ -61,7 +58,7 @@ struct TodoRow: View {
                             }
                         }
                     }
-                } else if row.openDevices == true {
+                } else if row.openDevices {
                     Text("In Devices").font(.note).foregroundStyle(look.quiet)
                 } else {
                     Text("On desktop").font(.note).foregroundStyle(look.quiet)
@@ -69,10 +66,10 @@ struct TodoRow: View {
             }
         }
         .padding(.leading, 12)
-        .padding(.trailing, row.signIn == nil && actions.isEmpty ? 12 : 4)
+        .padding(.trailing, row.signIn == nil && row.actions.isEmpty ? 12 : 4)
         .padding(.vertical, 4)
         .holdsText(Self.height)
-        .listedRow(isFirst: isFirst, isLast: isLast && proof.isEmpty)
+        .listedRow(isFirst: isFirst, isLast: isLast && row.proof.isEmpty)
         .contentShape(.contextMenuPreview, ground)
         .swipeActions(edge: .trailing) { if row.canWait { notNow.tint(look.underWhite) } }
         .contextMenu { if row.canWait { notNow } }

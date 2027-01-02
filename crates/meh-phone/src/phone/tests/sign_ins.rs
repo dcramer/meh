@@ -324,7 +324,7 @@ fn a_service(is_admin: bool) -> (Bench, meh_link::shared::ToolOwner) {
 }
 
 fn acts(bench: &mut Bench, owner: meh_link::shared::ToolOwner, kind: &str) {
-    bench.ask(json!({"ask": "act_on_service", "owner": owner, "act": {"kind": kind}}));
+    bench.ask(json!({"ask": "act_on_service", "owner": owner, "act": {"type": kind}}));
 }
 
 #[test]
