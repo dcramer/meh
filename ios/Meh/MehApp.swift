@@ -143,6 +143,7 @@ struct Root: View {
         .onChange(of: gateway.threads.isEmpty) { placeFirst() }
         .onChange(of: gateway.gatewayEpoch) {
             (placed, trail) = (false, Trail())
+            placeFirst()
         }
         .onChange(of: gateway.goTo) {
             if let thread = gateway.goTo {
