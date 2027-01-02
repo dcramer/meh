@@ -171,14 +171,15 @@ impl WebhookRelay {
         headers: &[(String, String)],
         body: &[u8],
     ) -> WebhookAnswer {
-        let address = url.rsplit('/').next().unwrap().to_owned();
+        let (hook, query) = url.split_once('?').unwrap_or((url, ""));
+        let address = hook.rsplit('/').next().unwrap().to_owned();
         let (answers, answered) = oneshot::channel();
         {
             let mut state = self.state();
             state.delivered += 1;
             let id = URL_SAFE_NO_PAD.encode(digest(&SHA256, &state.delivered.to_be_bytes()));
             let line = json!({"type": "delivery", "id": id, "address": address, "method": "POST",
-                "query": "", "headers": headers, "body": STANDARD.encode(body)});
+                "query": query, "headers": headers, "body": STANDARD.encode(body)});
             let line = format!("{line}\n");
             let mut reached = 0;
             state.connections.retain(|its| {

@@ -14,7 +14,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
-use tokio::{net::TcpListener, time::sleep};
+use tokio::{net::TcpListener, sync::Notify, time::sleep};
 
 const META: &str = "io.modelcontextprotocol";
 const EVENTS: &str = "io.modelcontextprotocol/events";
@@ -134,6 +134,7 @@ pub struct EventServerState {
     pub grants_ms: u64,
     pub failing_since: Option<Timestamp>,
     pub relay: Option<WebhookRelay>,
+    pub answers_subscribes: Option<Arc<Notify>>,
     sent: u64,
     subscriptions: Vec<ReceivedSubscribe>,
     subscribes: Vec<ReceivedSubscribe>,
@@ -188,6 +189,7 @@ impl EventServer {
                 grants_ms: 60 * 60 * 1000,
                 failing_since: None,
                 relay: None,
+                answers_subscribes: None,
                 sent: 0,
                 subscriptions: vec![],
                 subscribes: vec![],
@@ -494,6 +496,10 @@ async fn answer(
         Ok(result) if asked["method"] == "events/subscribe" => {
             let asked_for = ReceivedSubscribe::read(&asked["params"]);
             let subscribed = server.subscribe(&asked["id"], asked_for).await;
+            let answers = server.state().answers_subscribes.clone();
+            if let Some(answers) = answers {
+                answers.notified().await;
+            }
             subscribed.map(|its| with_about(its, &result))
         }
         answered => answered,

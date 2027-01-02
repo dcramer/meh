@@ -49,7 +49,7 @@ use std::{cell::Cell, collections::BTreeMap, path::Path};
 
 type Result<T> = std::result::Result<T, StoreError>;
 
-pub const STEPS: [Step; 77] = [
+pub const STEPS: [Step; 78] = [
     Step::Sql(
         "CREATE TABLE changes (
              slot TEXT PRIMARY KEY,
@@ -189,6 +189,7 @@ pub const STEPS: [Step; 77] = [
     Step::Sql(automations::EVENT_TABLES),
     Step::Sql(events::AUTOMATION_TABLES),
     Step::Sql(events::THREAD_SUBSCRIPTIONS),
+    Step::Saves(&["EventSubscription: webhook"]),
 ];
 
 fn name_this_install(tx: &rusqlite::Transaction) -> std::result::Result<(), migrate::Failure> {
@@ -384,7 +385,10 @@ mod tests {
         release::Version,
         shared::limits::SystemLimits,
     };
-    use meh_proto::extension::Package;
+    use meh_proto::{
+        extension::Package,
+        id::{ConnectorId, EventSubscriptionId, WaitId},
+    };
     use rusqlite::params;
     use serde_json::{Value, json};
     use std::fs;
@@ -1206,6 +1210,35 @@ mod tests {
             Store::open(&path),
             Err(StoreError::Migrate(MigrateError::TooNew(_)))
         ));
+    }
+
+    #[test]
+    fn a_polled_subscription_from_before_webhooks_stays_as_it_was() {
+        const BEFORE: usize = 77;
+        let mut db = Connection::open_in_memory().unwrap();
+        migrate(&mut db, None, &STEPS[..BEFORE]).unwrap();
+        let (id, owner) = (EventSubscriptionId::made_at(1), ConnectorId::made_at(1));
+        let (thread, progress) = (ThreadId::made_at(1), r#"{"account":"a","cursor":"7"}"#);
+        let add = "INSERT INTO event_subscriptions VALUES (?1, ?2, ?3, 'ticket.created', '{}', ?4)";
+        let row = [
+            &id.to_string(),
+            &owner.to_string(),
+            &thread.to_string(),
+            progress,
+        ];
+        db.execute(add, row).unwrap();
+        let listener = json!({"joined_ms": 1, "waits": [{"id": WaitId::made_at(1),
+            "asked_ms": 1, "until_ms": 2}]});
+        let add = "INSERT INTO event_listeners VALUES (?1, ?2, ?3)";
+        let row = [id.to_string(), thread.to_string(), listener.to_string()];
+        db.execute(add, row).unwrap();
+        migrate(&mut db, None, &STEPS).unwrap();
+        let state = events::load(&db.transaction().unwrap()).unwrap();
+        let its = &state.book().subscriptions[&id];
+        assert_eq!(its.thread, Some(thread));
+        let its = &its.progress;
+        assert_eq!((its.cursor.as_deref(), &its.webhook), (Some("7"), &None));
+        assert!(migrate(&mut db, None, &STEPS[..BEFORE]).is_err());
     }
 
     #[test]

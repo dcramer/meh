@@ -68,14 +68,44 @@ impl Desk {
     }
 
     fn polls_as(&mut self, account: &str, page: PollResult, now_ms: u64) {
-        let poll = self.book.poll(self.id, account.into()).unwrap();
+        let poll = self.book.poll(self.id, account.into(), None).unwrap();
         let arrived = Arrived {
             account: poll.account,
             sent_cursor: poll.cursor.is_some(),
             has_dropped_cursor: poll.has_dropped_cursor,
             page,
+            lease: None,
         };
         self.book.receive(self.id, arrived, now_ms, |_| true);
+    }
+
+    fn subscribes(&mut self, cursor: Option<&str>, lease: Leased, now_ms: u64) -> Poll {
+        let url = Some(lease.url.as_str());
+        let poll = self.book.poll(self.id, "me".into(), url).unwrap();
+        let arrived = Arrived {
+            account: poll.account.clone(),
+            sent_cursor: poll.cursor.is_some(),
+            has_dropped_cursor: poll.has_dropped_cursor,
+            page: page(cursor, []),
+            lease: Some(lease),
+        };
+        self.book.receive(self.id, arrived, now_ms, |_| true);
+        poll
+    }
+
+    fn is_sent(
+        &mut self,
+        message: &str,
+        event: Option<EventOccurrence>,
+        cursor: Option<&str>,
+        now_ms: u64,
+    ) {
+        let news = WebhookNews {
+            message: message.into(),
+            event,
+            cursor: cursor.map(str::to_owned),
+        };
+        self.book.receive_webhook(self.id, news, now_ms, |_| true);
     }
 
     fn polls(&mut self, page: PollResult, now_ms: u64) {
@@ -235,13 +265,13 @@ fn an_idle_subscription_without_a_cursor_starts_anew() {
 fn another_account_drops_the_cursor_and_says_so() {
     let mut desk = Desk::new();
     desk.polls(page(Some("1"), []), START);
-    let poll = desk.book.poll(desk.id, "me".into()).unwrap();
+    let poll = desk.book.poll(desk.id, "me".into(), None).unwrap();
     assert_eq!(poll.cursor.as_deref(), Some("1"));
-    let poll = desk.book.poll(desk.id, "another".into()).unwrap();
+    let poll = desk.book.poll(desk.id, "another".into(), None).unwrap();
     assert_eq!((poll.cursor, poll.has_dropped_cursor), (None, true));
     desk.polls_as("another", page(Some("7"), []), START + 30 * SECOND);
     assert_eq!(desk.missed(1), Some(START));
-    let poll = desk.book.poll(desk.id, "another".into()).unwrap();
+    let poll = desk.book.poll(desk.id, "another".into(), None).unwrap();
     assert_eq!(poll.cursor.as_deref(), Some("7"));
 }
 
@@ -316,12 +346,13 @@ fn a_thread_without_access_gets_nothing_of_it() {
     let mut desk = Desk::new();
     desk.joins(2, START);
     desk.polls(page(Some("1"), []), START);
-    let poll = desk.book.poll(desk.id, "me".into()).unwrap();
+    let poll = desk.book.poll(desk.id, "me".into(), None).unwrap();
     let arrived = Arrived {
         account: poll.account,
         sent_cursor: true,
         has_dropped_cursor: false,
         page: page(Some("2"), [event("a", START)]),
+        lease: None,
     };
     let only_one = |its| its == thread(1);
     desk.book.receive(desk.id, arrived, START, only_one);
@@ -508,17 +539,20 @@ fn whoever_was_due_first_is_polled_next() {
         let its = state.book.subscriptions.get_mut(id).unwrap();
         its.progress.next_ms = next_ms;
     }
-    assert_eq!(state.overdue_automatic(ids[0], START), Some(ids[1]));
+    assert_eq!(state.overdue_automatic(ids[0], true, START), Some(ids[1]));
     state.begin_poll(ids[1], owner(), true, START + HOUR);
     assert_eq!(
-        state.overdue_automatic(ids[0], START),
+        state.overdue_automatic(ids[0], true, START),
         None,
         "one at a time"
     );
     assert!(state.has_room(owner(), false, START));
     state.end_poll(ids[1]);
+    state.book.deliver_by(ids[1], true, START - 2);
+    let next = |has_relay| state.overdue_automatic(ids[0], has_relay, START);
+    assert_eq!((next(true), next(false)), (Some(ids[1]), Some(ids[2])));
     state.limit(owner(), true, START + HOUR);
-    assert_eq!(state.overdue_automatic(ids[0], START), None);
+    assert_eq!(state.overdue_automatic(ids[0], true, START), None);
     assert_eq!(state.limited_until(owner(), false), 0);
     state.limit(owner(), false, START + 2 * HOUR);
     assert_eq!(state.limited_until(owner(), true), START + 2 * HOUR);
@@ -590,4 +624,221 @@ fn whats_taken_back_stays_so_until_the_device_says_it_heard() {
     book.settle_automatic(thread(1), id, true, None);
     assert_eq!(book.undelivered_automatic(thread(1), &sent), None);
     assert!(book.is_active(id, START), "it listens again");
+}
+
+fn lease(now_ms: u64) -> Leased {
+    Leased {
+        url: "https://hooks.dev/a".into(),
+        expires_ms: Some(now_ms + HOUR),
+        failing_since_ms: None,
+        couldnt_replay: false,
+    }
+}
+
+#[test]
+fn a_webhook_is_taken_once_and_moves_the_cursor() {
+    let mut desk = Desk::new();
+    desk.subscribes(Some("1"), lease(START), START);
+    assert_eq!(desk.next_ms(), START + HOUR / 2);
+    desk.is_sent("m1", Some(event("a", START)), Some("2"), START);
+    desk.is_sent("m1", Some(event("a", START)), Some("2"), START);
+    desk.is_sent("m2", Some(event("a", START)), Some("2"), START);
+    desk.is_sent("m3", Some(event("b", START)), None, START);
+    assert_eq!((desk.heard(1), desk.missed(1)), (vec!["a", "b"], None));
+    let poll = desk.subscribes(Some("2"), lease(START + HOUR / 2), START + HOUR / 2);
+    assert_eq!((poll.cursor.as_deref(), poll.ends_url), (Some("2"), None));
+    desk.joins(2, START + HOUR);
+    let (old, new) = (START + HOUR - 5 * MINUTE, START + HOUR);
+    desk.is_sent("m4", Some(event("old", old)), None, new);
+    desk.is_sent("m5", Some(event("new", new)), None, new);
+    assert_eq!(desk.heard(2), ["new"]);
+}
+
+#[test]
+fn what_a_webhook_may_have_missed_is_told_once() {
+    let mut desk = Desk::new();
+    desk.subscribes(None, lease(START), START);
+    let later = START + 10 * MINUTE;
+    desk.is_sent("m1", None, None, later);
+    desk.is_sent("m1", None, None, later);
+    assert_eq!(desk.missed(1), Some(START), "it said that there's a gap");
+
+    let offline = |since_ms: Option<u64>| {
+        let mut desk = Desk::new();
+        desk.subscribes(None, lease(START), START);
+        desk.book.has_reconnected(since_ms, later);
+        assert_eq!(desk.next_ms(), later);
+        desk.subscribes(None, lease(later), later);
+        let missed = desk.missed(1);
+        desk.is_told(1, later);
+        desk.joins(1, later);
+        desk.subscribes(None, lease(later), later + MINUTE);
+        assert_eq!(desk.missed(1), None);
+        missed
+    };
+    assert_eq!(offline(Some(START + MINUTE)), Some(START + MINUTE));
+    assert_eq!(offline(None), Some(START));
+
+    let mut lapsed = Desk::new();
+    lapsed.subscribes(None, lease(START), START);
+    lapsed.subscribes(None, lease(later), START + 2 * HOUR);
+    assert_eq!(lapsed.missed(1), Some(START + HOUR));
+
+    let mut failing = Desk::new();
+    failing.subscribes(None, lease(START), START);
+    let failed = Leased {
+        failing_since_ms: Some(START + MINUTE),
+        ..lease(later)
+    };
+    failing.subscribes(None, failed, later);
+    assert_eq!(failing.missed(1), Some(START + MINUTE));
+}
+
+#[test]
+fn after_an_outage_the_server_sends_again_what_came_after_the_cursor() {
+    let mut desk = Desk::new();
+    desk.subscribes(Some("1"), lease(START), START);
+    let later = START + 10 * MINUTE;
+    desk.book.has_reconnected(Some(START + MINUTE), later);
+    desk.is_sent("m1", Some(event("c", later)), Some("3"), later);
+    let poll = desk.subscribes(Some("3"), lease(later), later);
+    assert_eq!(poll.cursor.as_deref(), Some("1"), "it kept the older one");
+    assert_eq!(poll.ends_url.as_deref(), Some("https://hooks.dev/a"));
+    desk.is_sent("m2", Some(event("b", later)), Some("2"), later);
+    assert_eq!((desk.heard(1), desk.missed(1)), (vec!["c", "b"], None));
+    let poll = desk.subscribes(Some("3"), lease(later), later + MINUTE);
+    assert_eq!(poll.ends_url, None);
+}
+
+#[test]
+fn a_failure_is_replayed_from_the_older_cursor_and_only_once() {
+    let mut desk = Desk::new();
+    desk.subscribes(Some("1"), lease(START), START);
+    let later = START + 10 * MINUTE;
+    let failed = || Leased {
+        failing_since_ms: Some(START + MINUTE),
+        ..lease(later)
+    };
+    let poll = desk.subscribes(Some("9"), failed(), later);
+    assert_eq!(poll.ends_url, None);
+    let poll = desk.subscribes(Some("9"), failed(), later + MINUTE);
+    assert_eq!(poll.cursor.as_deref(), Some("1"), "the answer skipped some");
+    assert!(poll.ends_url.is_some());
+    let poll = desk.subscribes(Some("9"), failed(), later + 2 * MINUTE);
+    assert_eq!(
+        (poll.cursor.as_deref(), poll.ends_url),
+        (Some("9"), None),
+        "it's the same failure"
+    );
+    assert_eq!(desk.missed(1), None);
+}
+
+#[test]
+fn a_replay_that_didnt_happen_is_told() {
+    let mut desk = Desk::new();
+    desk.subscribes(Some("1"), lease(START), START);
+    let later = START + 10 * MINUTE;
+    desk.book.has_reconnected(Some(START + MINUTE), later);
+    let refused = Leased {
+        couldnt_replay: true,
+        ..lease(later)
+    };
+    desk.subscribes(Some("9"), refused, later);
+    assert_eq!(desk.missed(1), Some(START + MINUTE));
+}
+
+#[test]
+fn who_just_joined_is_told_of_an_outage_too() {
+    let mut desk = Desk::new();
+    desk.subscribes(None, lease(START), START);
+    let later = START + 10 * MINUTE;
+    desk.joins(2, later - SECOND);
+    desk.book
+        .has_reconnected(Some(later - MINUTE - SECOND), later);
+    desk.subscribes(None, lease(later), later);
+    assert!(desk.missed(2).is_some());
+}
+
+#[test]
+fn a_lease_is_renewed_at_its_half_but_never_too_often() {
+    for (lasts_ms, renewed_ms) in [(Some(0), 30 * SECOND), (Some(10 * MINUTE), 5 * MINUTE)] {
+        let mut desk = Desk::new();
+        let lease = Leased {
+            expires_ms: lasts_ms.map(|lasts| START + lasts),
+            ..lease(START)
+        };
+        desk.subscribes(Some("1"), lease, START);
+        assert_eq!(desk.next_ms(), START + renewed_ms);
+    }
+    for expires_ms in [None, Some(START + 100 * HOUR)] {
+        let mut desk = Desk::new();
+        let lease = Leased {
+            expires_ms,
+            ..lease(START)
+        };
+        desk.subscribes(Some("1"), lease, START);
+        assert_eq!(desk.next_ms(), START + HOUR / 2);
+    }
+}
+
+#[test]
+fn a_failure_is_replayed_from_before_what_came_in_between() {
+    let mut desk = Desk::new();
+    desk.subscribes(Some("1"), lease(START), START);
+    desk.is_sent("m3", Some(event("c", START)), Some("3"), START);
+    let later = START + 10 * MINUTE;
+    let failed = Leased {
+        failing_since_ms: Some(START + MINUTE),
+        ..lease(later)
+    };
+    desk.subscribes(Some("3"), failed, later);
+    let poll = desk.subscribes(Some("3"), lease(later), later + MINUTE);
+    assert_eq!(poll.cursor.as_deref(), Some("1"));
+}
+
+#[test]
+fn only_refusals_in_a_row_end_a_subscription_that_never_worked() {
+    let mut desk = Desk::new();
+    desk.book.deliver_by(desk.id, true, START);
+    let refused = |desk: &mut Desk| desk.book.fail_as_refused(desk.id, START);
+    for _ in 0..4 {
+        assert!(!refused(&mut desk));
+    }
+    desk.book.fail(desk.id, None, START);
+    for _ in 0..4 {
+        assert!(!refused(&mut desk));
+    }
+    assert!(refused(&mut desk));
+    desk.subscribes(None, lease(START), START);
+    assert!((0..9).all(|_| !refused(&mut desk)));
+}
+
+#[test]
+fn an_event_thats_refused_again_and_again_rests_after_each_time() {
+    let (book, ids) = listening(&["created"]);
+    let mut desk = Desk { book, id: ids[0] };
+    desk.book.deliver_by(desk.id, true, START);
+    for _ in 1..5 {
+        assert!(!desk.book.fail_as_refused(desk.id, START));
+    }
+    for _ in 0..3 {
+        assert!(desk.book.fail_as_refused(desk.id, START));
+        desk.book.rest(desk.id, START);
+        assert_eq!(desk.next_ms(), START + HOUR);
+    }
+    desk.book.fail(desk.id, None, START);
+    assert!(!desk.book.fail_as_refused(desk.id, START));
+}
+
+#[test]
+fn what_another_account_was_answered_is_taken_unless_its_polled_meanwhile() {
+    let (book, ids) = listening(&["created"]);
+    let mut desk = Desk { book, id: ids[0] };
+    desk.polls(page(Some("7"), []), START);
+    let poll = desk.book.poll(desk.id, "another".into(), None).unwrap();
+    assert_eq!((&poll.cursor, poll.has_dropped_cursor), (&None, true));
+    assert!(desk.book.is_unchanged_since(desk.id, &poll));
+    let its = desk.book.subscriptions.get_mut(&desk.id).unwrap();
+    its.progress.account = "another".into();
+    assert!(!desk.book.is_unchanged_since(desk.id, &poll));
 }

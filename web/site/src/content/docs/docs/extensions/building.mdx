@@ -700,8 +700,8 @@ Space, doesn't listen for that event. Each thread has a subscription of its own,
 [baggage](https://www.w3.org/TR/baggage/) as its tool calls, so your server can answer two threads on one branch differently.
 A thread listens until it's archived or the extension is turned off or signed out.
 
-meh asks your server once a minute for each of these subscriptions, or as often as its `nextPollMs` says, between 30 seconds and an hour. It
-asks for one of them at a time, so with many open threads or a slow server it takes longer. It keeps at most 500 for all extensions together, for
+For events that can be polled, meh asks your server once a minute for each of these subscriptions, or as often as its `nextPollMs` says,
+between 30 seconds and an hour. It asks for one of them at a time, so with many open threads or a slow server it takes longer. It keeps at most 500 for all extensions together, for
 the newest threads.
 
 An event can start a turn, which uses the person's plan, and what it says comes from outside. So meh tells the agent that it isn't from the

@@ -1,16 +1,17 @@
 use super::{
     delivery,
-    polling::{arrived, has_access, is_busy, request, schedule},
+    polling::{LeasedPage, arrived, ask, has_access, is_busy, schedule},
+    webhooks::{self, Callback},
 };
 use crate::{
-    Gateway, Keep, Result, While,
+    Gateway, Keep, Result, View, While,
     components::{
         connectors::{self, ListedEvent},
         events::{self, EventWait, Poll, State, Subscribed},
     },
     now_ms,
 };
-use meh_daemon_common::mcp::events::{PollResult, canonical_json};
+use meh_daemon_common::mcp::events::{EventDescriptor, canonical_json};
 use meh_link::{
     api::{
         events::{AvailableEvent, JoinedSubscription},
@@ -33,6 +34,8 @@ const TOO_MANY: &str =
 const BUSY: &str = "that connector asked meh to call less often. Wait some minutes, and try again";
 const BUSY_FOR: Duration = Duration::from_secs(30);
 const BUSY_AT_MOST: Duration = Duration::from_secs(60 * 60);
+const UNSUPPORTED_DELIVERY: &str =
+    "the connector doesn't offer a delivery method that meh supports for this event";
 const NO_ACCESS: &str = "this thread can't use that connector any more";
 
 pub async fn list(
@@ -53,8 +56,12 @@ pub async fn list_in(gateway: &Gateway, target: ThreadTarget) -> Vec<AvailableEv
         looking.spawn(async move { drop(connectors::list_events_again(&gateway, owner).await) });
     }
     looking.join_all().await;
-    let all = gateway.with(|core| connectors::events_in(&core.view(), target));
-    let all = all.into_iter().filter(|its| its.event.can_be_polled());
+    let all = gateway.with(|core| {
+        let view = core.view();
+        let mut all = connectors::events_in(&view, target);
+        all.retain(|its| unreceivable(&view, &its.event).is_none());
+        all
+    });
     let available = |its: ListedEvent| AvailableEvent {
         whose: its.whose,
         connector: its.connector,
@@ -63,7 +70,15 @@ pub async fn list_in(gateway: &Gateway, target: ThreadTarget) -> Vec<AvailableEv
         description: its.event.description,
         input_schema: its.event.input_schema,
     };
-    all.map(available).collect()
+    all.into_iter().map(available).collect()
+}
+
+fn unreceivable(view: &View, event: &EventDescriptor) -> Option<&'static str> {
+    match (event.can_be_polled(), event.has_webhooks()) {
+        (true, _) => None,
+        (false, true) => webhooks::unavailable(view),
+        (false, false) => Some(UNSUPPORTED_DELIVERY),
+    }
 }
 
 pub(super) async fn listed_event(
@@ -90,12 +105,9 @@ pub(super) async fn listed_event(
             "{connector} has no event called {name}. event_list says what there is"
         ))
     })?;
-    match found.event.can_be_polled() {
-        true => Ok(found),
-        false => Err(RpcError::from(format!(
-            "meh can't receive {name}: {connector} only sends it to a web address"
-        ))
-        .into()),
+    match gateway.with(|core| unreceivable(&core.view(), &found.event)) {
+        None => Ok(found),
+        Some(why) => Err(RpcError::from(format!("meh can't receive {name}: {why}")).into()),
     }
 }
 
@@ -133,20 +145,26 @@ pub(super) async fn first_poll(
     gateway: &Gateway,
     subscribed: &Subscribed,
     known: Option<EventSubscriptionId>,
-) -> Result<(Poll, PollResult)> {
+    needs_webhooks: bool,
+) -> Result<(Poll, LeasedPage)> {
     let owner = subscribed.owner;
-    let (account, limited_until, resumed) = gateway.with(|core| {
+    let (account, limited_until) = gateway.with(|core| {
         let view = core.view();
         let limited_until = view.mine::<State>().limited_until(owner, false);
-        let account = connectors::event_account(&view, owner);
-        let known = known.zip(account.as_ref().ok().cloned());
-        let resumed = known.and_then(|(id, account)| events::of(&view).poll(id, account));
-        (account, limited_until, resumed)
+        (connectors::event_account(&view, owner), limited_until)
     });
     if limited_until > now_ms() {
         return Err(RpcError::from(BUSY).into());
     }
     let account = account.map_err(|why| RpcError::from(why.message))?;
+    let callback = match needs_webhooks {
+        true => Some(Callback::connect(gateway, subscribed, &account).await?),
+        false => None,
+    };
+    let url = callback.as_ref().map(Callback::url);
+    let resumed = known.and_then(|id| {
+        gateway.with(|core| events::of(&core.view()).poll(id, account.clone(), url))
+    });
     let poll = resumed.unwrap_or_else(|| Poll {
         owner,
         thread: subscribed.thread,
@@ -155,8 +173,9 @@ pub(super) async fn first_poll(
         account,
         cursor: None,
         has_dropped_cursor: false,
+        ends_url: None,
     });
-    let page = connectors::poll_event(gateway, owner, poll.thread, &request(&poll)).await;
+    let page = ask(gateway, &poll, callback.as_ref()).await;
     if let Err(why) = page.as_ref()
         && is_busy(why)
     {
@@ -177,7 +196,7 @@ fn join(
     worker: DeviceId,
     asked: &SubscribeToEvent,
     subscribed: Subscribed,
-    first: Option<(Poll, PollResult)>,
+    first: Option<(Poll, LeasedPage)>,
 ) -> Result<EventSubscriptionId> {
     gateway.with(|core| {
         let (thread, now_ms) = (asked.thread, now_ms());
@@ -201,8 +220,8 @@ fn join(
         let id = core.save(While::ItsTheGateway, Keep::ForSure, |step| {
             events::edit(step, |book| {
                 let id = book.subscribe(subscribed, thread, wait, now_ms);
-                let is_newest = |(poll, _): &(Poll, PollResult)| {
-                    known.is_none() || book.is_at(id, poll.cursor.as_ref())
+                let is_newest = |(poll, _): &(Poll, LeasedPage)| {
+                    known.is_none() || book.is_unchanged_since(id, poll)
                 };
                 if let Some((poll, page)) = first.filter(|_| !is_requested).filter(is_newest) {
                     book.receive(id, arrived(&poll, page), now_ms, |_| true);
@@ -246,8 +265,18 @@ pub async fn subscribe(
         (None, (Some(_), true)) => join(gateway, worker, &asked, subscribed, None)?,
         (None, _) if is_full => return Err(RpcError::from(TOO_MANY).into()),
         (None, (known, _)) => {
-            let first = first_poll(gateway, &subscribed, known).await?;
-            join(gateway, worker, &asked, subscribed, Some(first))?
+            let needs_webhooks = webhooks::needs_webhooks(&found.event);
+            let first = first_poll(gateway, &subscribed, known, needs_webhooks).await;
+            let url = first.as_ref().ok().and_then(|(_, (_, lease))| {
+                let lease = lease.as_ref()?;
+                Some(lease.url.clone())
+            });
+            let joined = first
+                .and_then(|first| join(gateway, worker, &asked, subscribed.clone(), Some(first)));
+            if needs_webhooks {
+                gateway.with(|core| webhooks::end_subscribe(core, &subscribed, url));
+            }
+            joined?
         }
     };
     Ok(JoinedSubscription {

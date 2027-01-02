@@ -1,6 +1,7 @@
 use super::{
     automatic, polling,
     subscribing::{self, as_arguments},
+    webhooks,
 };
 use crate::{
     Core, Gateway, Keep, Result, Step, View, While,
@@ -193,7 +194,9 @@ pub async fn check_event(
         return Err(RpcError::from(TOO_MANY).into());
     }
     let (owner, name) = (subscribed.owner, &subscribed.name);
-    subscribing::listed_event(gateway, target, owner, &connector, name).await?;
-    subscribing::first_poll(gateway, &subscribed, None).await?;
+    let listed = subscribing::listed_event(gateway, target, owner, &connector, name).await?;
+    if !webhooks::needs_webhooks(&listed.event) {
+        subscribing::first_poll(gateway, &subscribed, None, false).await?;
+    }
     Ok(())
 }

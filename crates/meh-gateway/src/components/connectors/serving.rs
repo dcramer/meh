@@ -17,7 +17,10 @@ use crate::{
 use meh_daemon_common::{
     mcp::{
         self, Address, Answer, Cause, Client, Hidden, Listed, Place, Refusal, Room,
-        events::{self, EventDescriptor, PollRequest, PollResult},
+        events::{
+            self, EventDescriptor, Lease, PollRequest, PollResult, SubscribeRequest,
+            UnsubscribeRequest,
+        },
         skills::{self, NotWhole},
     },
     mcp_servers::{
@@ -62,6 +65,8 @@ const CALLS_AT_ONCE: usize = 32;
 pub(super) const BYTES_AT_ONCE: usize = 64 * 1024 * 1024;
 const LOOKED_UP_WITHIN: Duration = Duration::from_secs(30);
 const POLLED_WITHIN: Duration = Duration::from_secs(20);
+const SUBSCRIBED_WITHIN: Duration = Duration::from_secs(40);
+const UNSUBSCRIBED_WITHIN: Duration = Duration::from_secs(10);
 const LONGEST_LOOK: Duration = Duration::from_secs(2 * 60);
 const MOST_LOOKS: usize = 2;
 const LOOKING_AGAIN: Duration = Duration::from_secs(5);
@@ -835,6 +840,13 @@ pub fn events_in(view: &View, target: ThreadTarget) -> Vec<ListedEvent> {
     all
 }
 
+pub fn event_of(view: &View, whose: ToolOwner, name: &str) -> Option<EventDescriptor> {
+    let serving = finds_for_itself(view, whose).ok()?;
+    let learned = view.mine::<State>().services.learned(&serving)?;
+    let mut all = learned.events().iter();
+    all.find(|event| event.name == name).cloned()
+}
+
 pub fn without_events_listed(view: &View, target: ThreadTarget) -> Vec<ToolOwner> {
     let services = &view.mine::<State>().services;
     let all = all_in(&view.index().state, target).filter(|serving| {
@@ -871,13 +883,42 @@ pub fn event_account(view: &View, whose: ToolOwner) -> std::result::Result<Strin
         .collect())
 }
 
-fn with_conversation(gateway: &Gateway, params: Value, connector: &str, thread: ThreadId) -> Value {
-    let parent = gateway.with(|core| {
+fn parent_of(gateway: &Gateway, thread: ThreadId) -> Option<ThreadId> {
+    gateway.with(|core| {
         let view = core.view();
         let its = view.index().threads.get(&thread);
         its.and_then(|its| its.summary.parent)
-    });
+    })
+}
+
+fn with_conversation(gateway: &Gateway, params: Value, connector: &str, thread: ThreadId) -> Value {
+    let parent = parent_of(gateway, thread);
     conversation::named_in(params, connector, thread, parent)
+}
+
+async fn request_for_event(
+    gateway: &Gateway,
+    whose: ToolOwner,
+    (thread, last_parent): (Option<ThreadId>, Option<ThreadId>),
+    (method, params): (&str, Value),
+    limit: Duration,
+) -> std::result::Result<Value, Refusal> {
+    let finds = |view: &View| finds_for_itself(view, whose);
+    let asks = async {
+        let reached = Reached::with(gateway, &finds).await?;
+        let params = match thread {
+            Some(thread) => {
+                let connector = reached.serving.leads();
+                let parent = parent_of(gateway, thread).or(last_parent);
+                conversation::named_in(params, &connector, thread, parent)
+            }
+            None => params,
+        };
+        let elicitation = mcp::Elicitation::default();
+        reached.request(method, params, elicitation).await
+    };
+    let answered = timeout(limit, unless_its_over(gateway, &finds, asks)).await;
+    answered.unwrap_or_else(|_| Err(Refusal::took_too_long(String::new())))
 }
 
 pub async fn poll_event(
@@ -886,22 +927,33 @@ pub async fn poll_event(
     thread: Option<ThreadId>,
     asked: &PollRequest,
 ) -> std::result::Result<PollResult, Refusal> {
-    let finds = |view: &View| finds_for_itself(view, whose);
-    let polls = async {
-        let reached = Reached::with(gateway, &finds).await?;
-        let params = match thread {
-            Some(thread) => {
-                let connector = reached.serving.leads();
-                with_conversation(gateway, asked.params(), &connector, thread)
-            }
-            None => asked.params(),
-        };
-        let elicitation = mcp::Elicitation::default();
-        let answer = reached.request(events::POLL, params, elicitation).await;
-        PollResult::read(answer?)
-    };
-    let polled = timeout(POLLED_WITHIN, unless_its_over(gateway, &finds, polls)).await;
-    polled.unwrap_or_else(|_| Err(Refusal::took_too_long(String::new())))
+    let request = (events::POLL, asked.params());
+    PollResult::read(
+        request_for_event(gateway, whose, (thread, None), request, POLLED_WITHIN).await?,
+    )
+}
+
+pub async fn subscribe_to_event(
+    gateway: &Gateway,
+    whose: ToolOwner,
+    thread: Option<ThreadId>,
+    asked: &SubscribeRequest,
+) -> std::result::Result<Lease, Refusal> {
+    let request = (events::SUBSCRIBE, asked.params());
+    Lease::read(
+        &request_for_event(gateway, whose, (thread, None), request, SUBSCRIBED_WITHIN).await?,
+    )
+}
+
+pub async fn unsubscribe_from_event(
+    gateway: &Gateway,
+    whose: ToolOwner,
+    conversation: (Option<ThreadId>, Option<ThreadId>),
+    asked: &UnsubscribeRequest,
+) -> std::result::Result<(), Refusal> {
+    let request = (events::UNSUBSCRIBE, asked.params());
+    request_for_event(gateway, whose, conversation, request, UNSUBSCRIBED_WITHIN).await?;
+    Ok(())
 }
 
 pub async fn list_events_again(
