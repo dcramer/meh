@@ -323,12 +323,13 @@ fun IconButton(
     color: Color = LocalLook.current.quiet,
     unreadTone: UnreadTone? = null,
     cutout: Color = LocalLook.current.rail,
+    enabled: Boolean = true,
     action: () -> Unit
 ) {
     val look = LocalLook.current
     val dotCutout = if (isOn) look.pick else cutout
     Box(
-        Modifier.size(Size.row).press(action = action).semantics {
+        Modifier.size(Size.row).press(enabled = enabled, action = action).semantics {
             contentDescription = name
             if (isOn) selected = true
         },
@@ -336,7 +337,7 @@ fun IconButton(
     ) {
         if (isOn) Spacer(Modifier.size(30.dp).background(look.pick, RoundedCornerShape(Rounded.control)))
         Box(Modifier.size(Size.iconAlone), contentAlignment = Alignment.Center) {
-            Icon(icon, Size.iconAlone, if (isOn) look.text else color)
+            Icon(icon, Size.iconAlone, if (!enabled) look.faint else if (isOn) look.text else color)
             if (unreadTone != null) {
                 Box(
                     Modifier.align(Alignment.TopEnd)

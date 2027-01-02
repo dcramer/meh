@@ -208,6 +208,11 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
     var skillsHeard by mutableIntStateOf(0)
         private set
     var found by mutableStateOf<SearchResults?>(null)
+    var findsIn by mutableStateOf<String?>(null)
+    var finding by mutableStateOf<JSONObject?>(null)
+    var findStarts by mutableIntStateOf(0)
+        private set
+    var jumpsTo by mutableStateOf<String?>(null)
     var canDismiss by mutableStateOf(false)
         private set
     var startError by mutableStateOf<String?>(null)
@@ -767,6 +772,27 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
         ask("jump_to", "thread" to thread, "seq" to message.seq, "words" to JSONArray(message.words))
     }
 
+    fun startFind(thread: String) {
+        if (findsIn != thread) finding = null
+        findsIn = thread
+        findStarts++
+    }
+
+    fun find(thread: String, words: String) {
+        ask("find_words", "thread" to thread, "words" to words)
+    }
+
+    fun findNext(thread: String, older: Boolean) {
+        ask("find_step", "thread" to thread, "older" to older)
+    }
+
+    fun endFind() {
+        val thread = findsIn ?: return
+        findsIn = null
+        finding = null
+        ask("find_words", "thread" to thread)
+    }
+
     fun jumpToReply(thread: String) {
         ask("jump_to_reply", "thread" to thread)
     }
@@ -908,6 +934,7 @@ class Gateway(val context: Context, intent: Intent) : Native.Listener {
             "start_over" -> startOver = event.str("project")
             "left" -> left = event.str("project")
             "found" -> found = phoneJson.decodeFromString<SearchResults>(json)
+            "finding" -> if (thread == findsIn) finding = event.obj("finding")
             "open_panel" -> panel = event
             "something_new" -> newIn = thread.takeIf { event.bool("on") }
             "overview" -> overview = event

@@ -34,9 +34,11 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
@@ -70,7 +72,9 @@ fun Sidebar(
     var looking by remember { mutableStateOf(gateway.shot == "jump") }
     var showsReachability by remember { mutableStateOf(gateway.shot == "reachability") }
     var renamingArtifact by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var query by remember { mutableStateOf(if (looking) gateway.typed.orEmpty() else "") }
+    fun filled(words: String) = TextFieldValue(words, TextRange(words.length))
+    var field by remember { mutableStateOf(filled(if (looking) gateway.typed.orEmpty() else "")) }
+    val query = field.text
     val typed = query.trim()
     val heard = gateway.found?.takeIf { typed.isNotEmpty() }
     val groups = heard?.groups.orEmpty()
@@ -104,7 +108,7 @@ fun Sidebar(
     fun stop() {
         focus.clearFocus()
         looking = false
-        query = ""
+        field = TextFieldValue()
     }
     fun go(place: Place) {
         stop()
@@ -141,6 +145,12 @@ fun Sidebar(
             delay(120)
             gateway.ask("jump", "typed" to typed)
         }
+    }
+    LaunchedEffect(gateway.jumpsTo) {
+        field = filled(gateway.jumpsTo ?: return@LaunchedEffect)
+        gateway.jumpsTo = null
+        looking = true
+        requester.requestFocus()
     }
     BackHandler(looking) { stop() }
     Column(Modifier.fillMaxSize()) {
@@ -417,13 +427,13 @@ fun Sidebar(
             ) {
                 Icon("search", Size.iconAlone)
                 BasicTextField(
-                    query,
-                    { query = it },
+                    field,
+                    { field = it },
                     Modifier.weight(1f)
                         .focusRequester(requester)
                         .onFocusChanged { state ->
                             if (state.isFocused) looking = true
-                            else if (query.isEmpty()) looking = false
+                            else if (field.text.isEmpty()) looking = false
                         }
                         .semantics { contentDescription = "Jump to anything" },
                     singleLine = true,
@@ -431,9 +441,9 @@ fun Sidebar(
                     cursorBrush = SolidColor(look.text),
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(onGo = { groups.firstOrNull()?.found?.firstOrNull()?.let(::found) })
-                ) { field ->
+                ) { drawField ->
                     if (query.isEmpty()) Text("Jump to anything", color = look.quiet, style = Type.threadTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    field()
+                    drawField()
                 }
                 if (showClear) IconButton("x", "Stop looking", action = ::stop)
             }

@@ -246,6 +246,11 @@ struct Sidebar: View {
         .onChange(of: scenePhase) { if scenePhase != .active { drag.cancel() } }
         .onChange(of: gateway.found) { _, heard in show(heard) }
         .onChange(of: found) { _, groups in pruneVisibleFound(in: groups) }
+        .onChange(of: gateway.jumpsTo, initial: true) { _, words in
+            guard let words else { return }
+            gateway.jumpsTo = nil
+            (looking, isLooking) = (words, true)
+        }
         .onChange(of: isLooking) {
             drag.cancel()
             if isLooking {

@@ -746,6 +746,7 @@ pub struct Conversation<V> {
     brings_older: Option<Following<()>>,
     brings_matches: Option<(FindInThread, Following<()>)>,
     partly_found: Option<FindInThread>,
+    find_query: Option<String>,
     brings_media: VecDeque<(String, Following<()>)>,
     refresh_files: BTreeMap<String, Following<()>>,
     refresh_again: BTreeMap<String, bool>,
@@ -877,6 +878,7 @@ impl<V: View> Conversation<V> {
             brings_older: None,
             brings_matches: None,
             partly_found: None,
+            find_query: None,
             brings_media: VecDeque::new(),
             refresh_files: BTreeMap::new(),
             refresh_again: BTreeMap::new(),
@@ -2071,7 +2073,7 @@ impl<V: View> Conversation<V> {
         (self.following, self.asking, self.answering) = (None, None, None);
         drop(self.stops_opening());
         (self.finds, self.asked_before, self.brings_older) = (None, None, None);
-        (self.brings_matches, self.partly_found) = (None, None);
+        (self.brings_matches, self.partly_found, self.find_query) = (None, None, None);
         self.brings_media.clear();
         self.refresh_files.clear();
         self.refresh_again.clear();
@@ -2183,6 +2185,9 @@ impl<V: View> Conversation<V> {
             self.tell(&WebviewMessage::Live { live });
         }
         if self.ready {
+            if let words @ Some(_) = self.find_query.as_deref() {
+                self.tell(&WebviewMessage::FindWords { words });
+            }
             self.tell_what_to_find();
         }
         self.shown = true;
@@ -2651,7 +2656,8 @@ impl<V: View> Conversation<V> {
         self.tell(&WebviewMessage::OpenFind);
     }
 
-    pub fn find_words(&self, words: Option<&str>) {
+    pub fn find_words(&mut self, words: Option<&str>) {
+        self.find_query = words.map(str::to_owned);
         self.tell(&WebviewMessage::FindWords { words });
     }
 

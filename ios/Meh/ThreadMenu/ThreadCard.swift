@@ -252,6 +252,12 @@ struct OpenThreadCard: View {
         } mark: {
             Icon(name: isTranscript ? "view-transcript" : "view-summary", size: 18)
         }
+        CardLine(name: "Find") {
+            card.close()
+            gateway.startFind(in: thread)
+        } mark: {
+            Icon(name: "search", size: 18)
+        }
         ForEach(Array(acts.on(thread, info.menu).enumerated()), id: \.offset) { _, group in
             line
             ForEach(group) { one in
