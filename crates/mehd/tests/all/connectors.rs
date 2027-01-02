@@ -355,6 +355,25 @@ async fn a_command_that_the_question_breaks_is_only_asked_once() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_agent_that_leaves_doesnt_have_a_command_asked_twice() {
+    let place = Place::with_a_thread_and("waiting-old").await;
+    let mut leaves_early = Agent::start(&place);
+    leaves_early.send("1", "tools/list", json!({}));
+    let starts = place.folder.join("heard-by-notes.starts");
+    meh_testing::until(async || starts.exists(), |is_there| *is_there).await;
+    let mut stays = Agent::start(&place);
+    stays.send("2", "tools/list", json!({}));
+    assert_eq!(stays.ask("ping", json!({}))["id"], "ping");
+    drop(leaves_early);
+    std::fs::write(place.folder.join("heard-by-notes.go"), "").unwrap();
+    let listed = stays.hear();
+    assert!(listed["result"]["tools"].is_array(), "{listed}");
+    let heard = place.heard_by_the_server().into_iter();
+    let lists = heard.filter(|it| it["method"] == "tools/list").count();
+    assert_eq!(lists, 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_command_that_sends_too_many_values_starts_again_when_its_needed() {
     let place = Place::with_a_thread_and("crowds").await;
     let mut agent = Agent::start(&place);
