@@ -29,6 +29,7 @@ flate2.workspace = true
 futures-core.workspace = true
 hyper-util.workspace = true
 image.workspace = true
+jiff.workspace = true
 libc.workspace = true
 meh-testing = { workspace = true, optional = true }
 percent-encoding.workspace = true

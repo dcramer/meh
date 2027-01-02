@@ -1,4 +1,5 @@
 use super::{Cause, LARGEST_ANSWER, Refusal, TOO_LARGE, header_mapping};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Number, Value, json};
 use std::collections::BTreeMap;
@@ -7,11 +8,14 @@ const LONGEST_NAME: usize = 80;
 pub const EVENTS: &str = "io.modelcontextprotocol/events";
 pub const LIST: &str = "events/list";
 pub const POLL: &str = "events/poll";
+pub const SUBSCRIBE: &str = "events/subscribe";
+pub const UNSUBSCRIBE: &str = "events/unsubscribe";
 
 pub const NOT_FOUND: i64 = -32023;
 pub const FORBIDDEN: i64 = -32024;
 pub const RESOURCE_EXHAUSTED: i64 = -32025;
 pub const UNSUPPORTED: i64 = -32026;
+pub const CALLBACK_FAILED: i64 = -32027;
 
 const MOST_PAGES: usize = 100;
 const MOST_LISTED: usize = 1000;
@@ -22,7 +26,11 @@ pub fn are_served(hello: &Value) -> bool {
 }
 
 pub(super) fn is_a_code_of_events(code: i64) -> bool {
-    (UNSUPPORTED..=NOT_FOUND).contains(&code)
+    (CALLBACK_FAILED..=NOT_FOUND).contains(&code)
+}
+
+pub(super) fn is_about_an_event(method: &str) -> bool {
+    matches!(method, POLL | SUBSCRIBE | UNSUBSCRIBE)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,6 +69,10 @@ impl EventDescriptor {
 
     pub fn can_be_polled(&self) -> bool {
         self.delivery.contains(&Delivery::Poll)
+    }
+
+    pub fn has_webhooks(&self) -> bool {
+        self.delivery.contains(&Delivery::Webhook)
     }
 
     pub fn display_name(&self) -> String {
@@ -173,6 +185,112 @@ impl PollResult {
                 .as_f64()
                 .filter(|ms| *ms >= 0.0)
                 .map(|ms| ms as u64),
+        })
+    }
+}
+
+#[derive(Clone, PartialEq)]
+pub struct SubscribeRequest {
+    pub name: String,
+    pub arguments: Value,
+    pub url: String,
+    pub secret: String,
+    pub cursor: Option<String>,
+    pub ttl_ms: u64,
+}
+
+impl SubscribeRequest {
+    pub fn params(&self) -> Value {
+        json!({
+            "name": self.name,
+            "arguments": self.arguments,
+            "delivery": {"mode": "webhook", "url": self.url, "secret": self.secret},
+            "cursor": self.cursor,
+            "ttlMs": self.ttl_ms,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct UnsubscribeRequest {
+    pub name: String,
+    pub arguments: Value,
+    pub url: String,
+}
+
+impl UnsubscribeRequest {
+    pub fn params(&self) -> Value {
+        json!({
+            "name": self.name,
+            "arguments": self.arguments,
+            "delivery": {"url": self.url},
+        })
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Lease {
+    pub expires_ms: Option<u64>,
+    pub cursor: Option<String>,
+    pub is_truncated: bool,
+    pub failing_since_ms: Option<u64>,
+}
+
+impl Lease {
+    pub fn read(answer: &Value) -> Result<Self, Refusal> {
+        if !answer["id"].is_string() {
+            return Err("it answered a subscription without an ID".into());
+        }
+        let as_ms = |at: &Value| {
+            let at: Timestamp = at.as_str()?.parse().ok()?;
+            Some(u64::try_from(at.as_millisecond()).unwrap_or_default())
+        };
+        let expires_ms = match &answer["refreshBefore"] {
+            Value::Null => None,
+            at => Some(as_ms(at).ok_or("it answered a subscription without a valid end time")?),
+        };
+        Ok(Self {
+            expires_ms,
+            failing_since_ms: as_ms(&answer["deliveryStatus"]["failedSince"]),
+            cursor: answer["cursor"].as_str().map(str::to_owned),
+            is_truncated: answer["truncated"] == true,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum WebhookMessage {
+    Event {
+        event: EventOccurrence,
+        cursor: Option<String>,
+    },
+    Gap {
+        cursor: Option<String>,
+    },
+    Terminated,
+    Verification {
+        challenge: String,
+    },
+    Unknown,
+}
+
+impl WebhookMessage {
+    pub fn read(body: &[u8]) -> Result<Self, serde_json::Error> {
+        let body: Value = serde_json::from_slice(body)?;
+        let text = |name: &str| body[name].as_str().map(str::to_owned);
+        Ok(match text("type").as_deref() {
+            None => Self::Event {
+                cursor: text("cursor"),
+                event: serde_json::from_value(body)?,
+            },
+            Some("gap") => Self::Gap {
+                cursor: text("cursor"),
+            },
+            Some("terminated") => Self::Terminated,
+            Some("verification") => Self::Verification {
+                challenge: text("challenge").unwrap_or_default(),
+            },
+            Some(_) => Self::Unknown,
         })
     }
 }

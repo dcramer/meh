@@ -314,7 +314,7 @@ impl Web {
                 }
                 Ok(response)
             }
-            403 if method == events::POLL => Err(Refusal {
+            403 if events::is_about_an_event(method) => Err(Refusal {
                 code: events::FORBIDDEN,
                 cause: Cause::Answered,
                 ..NOT_FOR_YOU.into()
