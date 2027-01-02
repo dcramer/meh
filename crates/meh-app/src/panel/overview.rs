@@ -122,7 +122,7 @@ impl Shell {
             .flex()
             .flex_col()
             .child(body)
-            .children(render_footer(footer, cx))
+            .children(render_footer(footer, cx).map(|footer| footer.max_h(relative(0.75))))
             .into_any_element()
     }
 

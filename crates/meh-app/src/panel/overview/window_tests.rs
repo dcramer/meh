@@ -1,17 +1,22 @@
 use crate::{
     linux::mock_shell::{draws, runs_in_a_window, until},
     shell::{At, Shell},
-    ui_inspector::ROOM,
+    ui_inspector::{CONTROLS, ROOM},
 };
 use gpui_kit::*;
 use meh_client::{client_state::Ended, query::LiveQueries};
 use meh_client_mock::Scenario;
-use meh_link::api::{Index, threads::Left};
+use meh_link::api::{
+    Index,
+    threads::Left,
+    views::{Looked, Saw},
+};
 use meh_proto::{
     artifact::{ArtifactKind, ArtifactSummary},
     event::BackgroundTask,
     id::{ArtifactId, ThreadId},
     thread::ThreadTarget,
+    ui::View,
 };
 use std::{prelude::v1::test, sync::Arc};
 
@@ -329,5 +334,65 @@ fn closing_a_tab_closes_overview_before_the_window() {
                 );
             });
         }
+    });
+}
+
+fn facts(count: usize) -> Arc<Looked> {
+    let rows = (1..=count).map(|at| (format!("Fact {at}"), at.to_string()));
+    Arc::new(Looked {
+        is: Saw::View(Box::new(View::Facts {
+            rows: rows.collect(),
+            code: vec![],
+        })),
+        around: Default::default(),
+        from: String::new(),
+        as_of: String::new(),
+        page: None,
+    })
+}
+
+#[test]
+fn open_details_leave_no_blank_space_and_scroll_past_three_quarters_of_the_panel() {
+    let name = "panel::overview::window_tests::open_details_leave_no_blank_space_and_scroll_past_three_quarters_of_the_panel";
+    runs_in_a_window(name, Scenario::Spaces, async |shell, window, cx| {
+        let its = Its { shell, window };
+        let thread = its.does(cx, |shell, window, cx| {
+            window.resize(size(px(1800.), px(800.)));
+            shell.keep(cx, |kept| kept.details_open = true);
+            shell.side.thread.unwrap()
+        });
+        draws(3, window, cx).await;
+        its.opens(thread, cx).await;
+        its.draws(cx).await;
+
+        let shell = its.shell.clone();
+        let done = its.window.update(cx, |_, window, cx| {
+            for (count, is_all_shown) in [(3, true), (60, false)] {
+                shell.update(cx, |shell, _| shell.side.info_view = Some(facts(count)));
+                let drawn = one_frame(window, cx);
+                let (_, card) = drawn.iter().find(|(name, _)| name == "Details").unwrap();
+                let side = &shell.read(cx).side;
+                let bottom = window.viewport_size().height;
+                assert_eq!(card.bottom(), bottom, "nothing blank is below {count}");
+                let above = side.overview_scroll.bounds();
+                let share = (bottom - above.bottom()) / (bottom - above.top());
+                let hidden = side.details_scroll.max_offset().y;
+                assert_eq!(hidden == px(0.), is_all_shown, "{hidden} of {count}");
+                match is_all_shown {
+                    true => assert!(share < 0.75, "{share}"),
+                    false => assert!((share - 0.75).abs() < 0.002, "{share}"),
+                }
+            }
+            let scroll = shell.read(cx).side.details_scroll.clone();
+            scroll.set_offset(point(px(0.), -scroll.max_offset().y));
+            CONTROLS.with_borrow_mut(Vec::clear);
+            one_frame(window, cx);
+        });
+        done.unwrap();
+        let controls = CONTROLS.with_borrow(Clone::clone);
+        let mut last = controls.iter().rev();
+        let last = last.find(|(name, _)| name.starts_with("Device: "));
+        let (_, [row, seen]) = last.unwrap();
+        assert!(row.bottom() <= seen.bottom(), "the last row can be reached");
     });
 }
