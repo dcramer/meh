@@ -82,6 +82,16 @@ impl Shell {
         }
     }
 
+    pub fn close_pairing_approval(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.letting_in.take().is_none() {
+            return false;
+        }
+        self.hub.update(cx, |hub, _| hub.approving = None);
+        self.focus_main(window, cx);
+        cx.notify();
+        true
+    }
+
     fn is_let_in(&mut self, cx: &mut Context<Self>) {
         let devices = &self.hub.read(cx).board.index.state.devices;
         let is_to_come = |it: &PairingApproval| it.is_sent && !devices.contains_key(&it.device);
@@ -197,10 +207,7 @@ impl Shell {
         let not_now = letting.is_some().then(|| {
             ui::close_button(&paper, "not-now", "Close").on_click(cx.listener(
                 |shell, _, window, cx| {
-                    shell.letting_in = None;
-                    shell.hub.update(cx, |hub, _| hub.approving = None);
-                    shell.focus_main(window, cx);
-                    cx.notify();
+                    shell.close_pairing_approval(window, cx);
                 },
             ))
         });

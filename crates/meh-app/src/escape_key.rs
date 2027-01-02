@@ -1,4 +1,4 @@
-use crate::shell::Shell;
+use crate::{app_state::Status, shell::Shell};
 use gpui_kit::*;
 use meh_client::tabs::Pane;
 use meh_proto::id::ThreadId;
@@ -94,6 +94,9 @@ impl Shell {
             self.dismiss(window, cx);
             return true;
         }
+        if self.close_pairing_approval(window, cx) {
+            return true;
+        }
         if self.is_on_native_page(cx) {
             if self.clear_page_search(window, cx) {
                 return true;
@@ -111,6 +114,9 @@ impl Shell {
             self.take_back_what_you_said(window, cx);
             return true;
         }
+        if self.step_back_from_settings(window, cx) {
+            return true;
+        }
         let pane = self.composing();
         let is_shown = pane == Pane::Split || !self.is_conversation_covered(window);
         if let Some(page) = self.page_in(pane).filter(|_| is_shown)
@@ -120,6 +126,29 @@ impl Shell {
             return true;
         }
         !self.is_composer_folded(pane, window) && self.clear_reply_to(window, cx)
+    }
+
+    fn step_back_from_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.is_covered(cx)
+            || self.shows_trouble
+            || matches!(
+                self.hub.read(cx).status,
+                Status::Refused(_) | Status::Suspended | Status::TooOld
+            )
+            || self.at.page().is_none()
+        {
+            return false;
+        }
+        if self.fields.cancel_focused_input(window, cx) {
+            self.focus_main(window, cx);
+            cx.notify();
+            return true;
+        }
+        match self.at.parent_in_settings(&self.hub.read(cx).index) {
+            Some(parent) => self.go(parent, window, cx),
+            None => self.leave_settings(window, cx),
+        }
+        true
     }
 }
 
@@ -189,5 +218,252 @@ mod tests {
         let mut keys = Keyboard::new();
         assert!(keys.press(0));
         assert!(keys.press(1300));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn escape_steps_up_through_settings_and_returns_to_threads() {
+        use crate::{
+            linux::mock_shell::{draws, runs_in_a_window},
+            shell::At,
+        };
+        use meh_client::sidebar::Page;
+
+        const NAME: &str =
+            "escape_key::tests::escape_steps_up_through_settings_and_returns_to_threads";
+        runs_in_a_window(NAME, Default::default(), async |shell, window, cx| {
+            let press_escape = async |cx: &mut AsyncApp| {
+                let keystroke = Keystroke::parse("escape").unwrap();
+                let past = Instant::now().checked_sub(Duration::from_secs(1)).unwrap();
+                shell.update(cx, |shell, _| shell.escape.release(past));
+                window
+                    .update(cx, |_, window, cx| {
+                        window.dispatch_event(
+                            PlatformInput::KeyDown(KeyDownEvent {
+                                keystroke: keystroke.clone(),
+                                is_held: false,
+                                prefer_character_input: false,
+                            }),
+                            cx,
+                        );
+                        window.dispatch_event(PlatformInput::KeyUp(KeyUpEvent { keystroke }), cx);
+                    })
+                    .unwrap();
+                draws(2, window, cx).await;
+            };
+
+            let (thread, device, project) = shell.read_with(cx, |shell, cx| {
+                let state = &shell.hub.read(cx).index.state;
+                let thread = shell.at.thread().expect("starts on a thread");
+                let device = *state.devices.keys().next().expect("mock has a device");
+                let project = *state
+                    .projects
+                    .iter()
+                    .find(|(_, project)| !project.is_for_chats)
+                    .map(|(id, _)| id)
+                    .expect("mock has a project");
+                (thread, device, project)
+            });
+
+            window
+                .update(cx, |_, window, cx| {
+                    shell.update(cx, |shell, cx| {
+                        shell.go(At::Settings(Page::General), window, cx);
+                        shell.go(At::Credits, window, cx);
+                        shell.go(At::Licenses, window, cx);
+                    });
+                })
+                .unwrap();
+            draws(2, window, cx).await;
+            assert_eq!(shell.read_with(cx, |shell, _| shell.at), At::Licenses);
+
+            let licenses_search = window
+                .update(cx, |_, window, cx| {
+                    let search = shell
+                        .read(cx)
+                        .fields
+                        .licenses
+                        .as_ref()
+                        .unwrap()
+                        .read(cx)
+                        .search_field();
+                    search.update(cx, |input, cx| input.set_value("serde", window, cx));
+                    search
+                })
+                .unwrap();
+            draws(2, window, cx).await;
+            assert_eq!(
+                licenses_search.read_with(cx, |input, _| input.value()),
+                "serde"
+            );
+
+            press_escape(cx).await;
+            assert_eq!(
+                shell.read_with(cx, |shell, _| shell.at),
+                At::Licenses,
+                "Esc clears a non-empty Settings search field before stepping up"
+            );
+            assert_eq!(licenses_search.read_with(cx, |input, _| input.value()), "");
+
+            press_escape(cx).await;
+            assert_eq!(
+                shell.read_with(cx, |shell, _| shell.at),
+                At::Credits,
+                "Esc steps up from Licenses once its search field is empty"
+            );
+
+            press_escape(cx).await;
+            assert_eq!(
+                shell.read_with(cx, |shell, _| shell.at),
+                At::Settings(Page::General),
+                "Esc steps up from Credits to General"
+            );
+
+            window
+                .update(cx, |_, window, cx| {
+                    shell.update(cx, |shell, cx| shell.show_keys(window, cx));
+                })
+                .unwrap();
+            draws(2, window, cx).await;
+            assert!(shell.read_with(cx, |shell, _| shell.over.is_some()));
+
+            press_escape(cx).await;
+            assert!(
+                shell.read_with(cx, |shell, _| shell.over.is_none()),
+                "Esc closes an open overlay before leaving Settings"
+            );
+            assert_eq!(
+                shell.read_with(cx, |shell, _| shell.at),
+                At::Settings(Page::General)
+            );
+
+            let pending_device = meh_proto::id::DeviceId::made_at(99);
+            window
+                .update(cx, |_, window, cx| {
+                    shell.update(cx, |shell, cx| {
+                        shell.hub.update(cx, |hub, _| {
+                            let waiting = meh_link::api::members::Waiting {
+                                device: pending_device,
+                                name: "Phone".into(),
+                                since_ms: 0,
+                                typed_wrong: 0,
+                            };
+                            hub.board.index.beneath(|index| index.waiting.push(waiting));
+                            hub.approving = Some(pending_device);
+                        });
+                        shell.follow_the_door(window, cx);
+                    });
+                })
+                .unwrap();
+            draws(2, window, cx).await;
+            assert!(shell.read_with(cx, |shell, _| shell.letting_in.is_some()));
+
+            press_escape(cx).await;
+            assert!(
+                shell.read_with(cx, |shell, _| shell.letting_in.is_none()),
+                "Esc dismisses an open pairing code box before leaving Settings"
+            );
+            assert_eq!(
+                shell.read_with(cx, |shell, _| shell.at),
+                At::Settings(Page::General)
+            );
+
+            press_escape(cx).await;
+            assert_eq!(
+                shell.read_with(cx, |shell, _| shell.at),
+                At::Thread(thread),
+                "Esc from top-level Settings returns to threads"
+            );
+
+            window
+                .update(cx, |_, window, cx| {
+                    shell.update(cx, |shell, cx| {
+                        shell.go(At::Settings(Page::Projects), window, cx);
+                        shell.go(At::Project(project), window, cx);
+                    });
+                })
+                .unwrap();
+            draws(2, window, cx).await;
+            let (script_field, original_script) = window
+                .update(cx, |_, window, cx| {
+                    let field = shell
+                        .read(cx)
+                        .fields
+                        .held_field("script")
+                        .expect("project page renders setup script field");
+                    let original = field.read(cx).value();
+                    field.update(cx, |input, cx| {
+                        input.focus(window, cx);
+                        input.set_value("unsaved edit", window, cx);
+                    });
+                    (field, original)
+                })
+                .unwrap();
+            draws(2, window, cx).await;
+
+            press_escape(cx).await;
+            assert_eq!(
+                shell.read_with(cx, |shell, _| shell.at),
+                At::Project(project),
+                "Esc cancels a focused Settings field before stepping up"
+            );
+            assert_eq!(
+                script_field.read_with(cx, |input, _| input.value()),
+                original_script
+            );
+
+            press_escape(cx).await;
+            assert_eq!(
+                shell.read_with(cx, |shell, _| shell.at),
+                At::Settings(Page::Projects)
+            );
+
+            press_escape(cx).await;
+            assert_eq!(shell.read_with(cx, |shell, _| shell.at), At::Thread(thread));
+
+            window
+                .update(cx, |_, window, cx| {
+                    shell.update(cx, |shell, cx| {
+                        shell.go(At::Settings(Page::Devices), window, cx);
+                        shell.go(At::Device(device), window, cx);
+                        shell.go(At::ThreadsOn(device), window, cx);
+                    });
+                })
+                .unwrap();
+            draws(2, window, cx).await;
+
+            press_escape(cx).await;
+            assert_eq!(shell.read_with(cx, |shell, _| shell.at), At::Device(device));
+
+            press_escape(cx).await;
+            assert_eq!(
+                shell.read_with(cx, |shell, _| shell.at),
+                At::Settings(Page::Devices)
+            );
+
+            press_escape(cx).await;
+            assert_eq!(shell.read_with(cx, |shell, _| shell.at), At::Thread(thread));
+
+            window
+                .update(cx, |_, window, cx| {
+                    shell.update(cx, |shell, cx| {
+                        shell.go(At::Settings(Page::General), window, cx);
+                        shell.hub.update(cx, |hub, _| {
+                            hub.status = Status::Offline("unreachable".into());
+                        });
+                        shell.show_trouble(window, cx);
+                    });
+                })
+                .unwrap();
+            draws(2, window, cx).await;
+            assert!(shell.read_with(cx, |shell, _| shell.shows_trouble));
+
+            press_escape(cx).await;
+            assert_eq!(
+                shell.read_with(cx, |shell, _| (shell.at, shell.shows_trouble)),
+                (At::Settings(Page::General), true),
+                "Esc does not leave Settings while the trouble screen covers it"
+            );
+        });
     }
 }
