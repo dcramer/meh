@@ -9,6 +9,7 @@ const SECONDS_FOR_A_PICTURE = 15;
 const LOOKS_OF_A_BLINK = 2;
 const EDGE = 24;
 const AROUND_THE_PAGE = 8;
+const HEADER_AND_FADE = 90;
 const [EVENING, MORNING] = [20, 6];
 const STARTS_AT = EVENING + 1;
 const ZONES = [{ unix: 'Etc/UTC', windows: 'UTC' }, { unix: 'Etc/GMT+8', windows: 'UTC-08' }, { unix: 'Etc/GMT-8', windows: 'Singapore Standard Time' }];
@@ -63,8 +64,8 @@ export const INSTALL = 'curl -fsSL https://meh.tools/install | sh';
 export const REFUSED = [6, 7, 28];
 
 export class Home {
-  constructor({ name, project, itself, guests, pictures, check, drew, release, at = 'desk', wait = sleep }) {
-    Object.assign(this, { name, project, itself, guests, pictures, drew, at, wait, tested: release.version, density: 1 });
+  constructor({ name, project, itself, guests, pictures, check, drew, at = 'desk', wait = sleep }) {
+    Object.assign(this, { name, project, itself, guests, pictures, drew, at, wait, density: 1 });
     this.check = (what, does) => check(what, async () => {
       try {
         await does();
@@ -145,8 +146,12 @@ export class Home {
     return this.screen(guest, `where:${name}`).split(' ').map(Number);
   }
 
+  window(guest) {
+    return this.screen(guest, 'window').trim().split(' ').map(Number);
+  }
+
   async isDrawn(guest, name, place) {
-    const window = this.screen(guest, 'window').trim().split(' ').map(Number);
+    const window = this.window(guest);
     const end = Date.now() + 10_000;
     for (;;) {
       const why = whyNotDrawn(this.guests.screen(guest), place, window, this.density);
@@ -225,19 +230,9 @@ export class Home {
     this.screen(guest, 'click:Continue', 'wait:Settings');
   }
 
-  headerButton(guest) {
-    try {
-      return this.where(guest, 'Open a tab');
-    } catch (error) {
-      if (this.version === this.tested) throw error;
-      return this.where(guest, 'Show the side panel');
-    }
-  }
-
   async showsConversation(guest) {
     const [left, bottom, width] = this.where(guest, 'Message');
-    const [, header, , tall] = this.headerButton(guest);
-    const top = header + tall + 52;
+    const top = this.window(guest)[1] + HEADER_AND_FADE * this.density;
     await this.isDrawn(guest, 'the conversation', [left, top, width, bottom - 40 - top]);
   }
 

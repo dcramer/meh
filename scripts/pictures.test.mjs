@@ -98,22 +98,17 @@ test('a picture waits neither for a cursor that blinks nor for what moves around
   rmSync(join(folder, 'try-still.png'));
 });
 
-test('only a release before this one may have the old button in its header', () => {
-  const home = new Home({ release: { version: '0.5.0' }, check() {} });
-  const has = (button) => (_, name) => {
-    if (name !== button) throw new Error(`no ${name}`);
-    return BUTTON;
+test('the conversation is found in any release, by the window and the message field alone', async (t) => {
+  let now = 0;
+  t.mock.method(Date, 'now', () => (now += 4000));
+  const shows = (window) => {
+    const home = new Home({ name: 'try', guests: { screen: () => ppm(dots()) }, check() {}, wait: () => {} });
+    home.density = 0.5;
+    home.screen = (_, step) => ({ 'where:Message': '30 140 140 20', window: window.join(' ') })[step];
+    return home.showsConversation('desk');
   };
-  home.where = has('Show the side panel');
-  home.version = '0.4.0';
-  assert.deepEqual(home.headerButton('desk'), BUTTON);
-  home.version = '0.5.0';
-  assert.throws(() => home.headerButton('desk'), /no Open a tab/);
-  home.where = has('Open a tab');
-  for (const version of ['0.4.0', '0.5.0']) {
-    home.version = version;
-    assert.deepEqual(home.headerButton('desk'), BUTTON);
-  }
+  await shows(WINDOW);
+  await assert.rejects(shows([10, 50, 180, 110]), /the conversation isn't drawn: 1 colours$/, 'what the header says is not the conversation');
 });
 
 test('it is night in every VM, whenever it starts', () => {
