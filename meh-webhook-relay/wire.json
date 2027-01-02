@@ -1,0 +1,54 @@
+{
+  "origin": "https://hooks.example.com",
+  "paths": { "connect": "/v1/connect", "answer": "/v1/answers/{id}", "me": "/api/me" },
+  "connect": { "keys": ["BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"] },
+  "ready": { "type": "ready", "urls": ["https://hooks.example.com/v1/hooks/S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwCJ4-lbMbSlOA"], "answer_within_ms": 4000 },
+  "webhook": {
+    "method": "POST",
+    "url": "https://hooks.example.com/v1/hooks/S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwCJ4-lbMbSlOA?source=ci&tag=a%20b",
+    "headers": {
+      "Content-Type": "application/json",
+      "X-Signature-256": "sha256=0123",
+      "Authorization": "Bearer of-the-sender",
+      "Cookie": "a=1",
+      "Connection": "X-Only-This-Hop",
+      "X-Only-This-Hop": "1",
+      "X-Forwarded-For": "192.0.2.1",
+      "X-Vercel-Oidc-Token": "of-the-host"
+    },
+    "body": "{\"text\":\"é\"}\n"
+  },
+  "delivery": {
+    "type": "delivery",
+    "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "address": "S7Bvjk46dxXSAdVz0KpCN2LlXavWGiwCJ4-lbMbSlOA",
+    "method": "POST",
+    "query": "source=ci&tag=a%20b",
+    "headers": [
+      ["authorization", "Bearer of-the-sender"],
+      ["content-type", "application/json"],
+      ["x-signature-256", "sha256=0123"]
+    ],
+    "body": "eyJ0ZXh0Ijoiw6kifQo="
+  },
+  "ping": { "type": "ping" },
+  "reconnect": { "type": "reconnect" },
+  "replaced": { "type": "replaced" },
+  "answer": { "status": 200, "headers": [["content-type", "application/json"], ["x-hook-secret", "0123"]], "body": "eyJvayI6dHJ1ZX0=" },
+  "answered": { "status": 200, "content_type": "application/json", "body": "{\"ok\":true}" },
+  "refusals": {
+    "signed_out": { "status": 401 },
+    "not_allowed": { "status": 403 },
+    "suspended": { "status": 403 },
+    "unknown_signing_key": { "status": 403 },
+    "invalid": { "status": 400 },
+    "too_slow": { "status": 408 },
+    "too_many_requests": { "status": 429, "retry_after": true },
+    "disconnected": { "status": 503, "retry_after": true },
+    "unanswered": { "status": 503, "retry_after": true },
+    "unavailable": { "status": 503, "retry_after": true },
+    "too_large": { "status": 413 },
+    "headers_too_large": { "status": 431 },
+    "not_waiting": { "status": 404 }
+  }
+}
