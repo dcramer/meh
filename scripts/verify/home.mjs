@@ -63,8 +63,8 @@ export const INSTALL = 'curl -fsSL https://meh.tools/install | sh';
 export const REFUSED = [6, 7, 28];
 
 export class Home {
-  constructor({ name, project, itself, guests, pictures, check, drew, at = 'desk', wait = sleep }) {
-    Object.assign(this, { name, project, itself, guests, pictures, drew, at, wait, density: 1 });
+  constructor({ name, project, itself, guests, pictures, check, drew, release, at = 'desk', wait = sleep }) {
+    Object.assign(this, { name, project, itself, guests, pictures, drew, at, wait, tested: release.version, density: 1 });
     this.check = (what, does) => check(what, async () => {
       try {
         await does();
@@ -225,9 +225,18 @@ export class Home {
     this.screen(guest, 'click:Continue', 'wait:Settings');
   }
 
+  headerButton(guest) {
+    try {
+      return this.where(guest, 'Open a tab');
+    } catch (error) {
+      if (this.version === this.tested) throw error;
+      return this.where(guest, 'Show the side panel');
+    }
+  }
+
   async showsConversation(guest) {
     const [left, bottom, width] = this.where(guest, 'Message');
-    const [, header, , tall] = this.where(guest, 'Open a tab');
+    const [, header, , tall] = this.headerButton(guest);
     const top = header + tall + 52;
     await this.isDrawn(guest, 'the conversation', [left, top, width, bottom - 40 - top]);
   }

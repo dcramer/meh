@@ -98,6 +98,24 @@ test('a picture waits neither for a cursor that blinks nor for what moves around
   rmSync(join(folder, 'try-still.png'));
 });
 
+test('only a release before this one may have the old button in its header', () => {
+  const home = new Home({ release: { version: '0.5.0' }, check() {} });
+  const has = (button) => (_, name) => {
+    if (name !== button) throw new Error(`no ${name}`);
+    return BUTTON;
+  };
+  home.where = has('Show the side panel');
+  home.version = '0.4.0';
+  assert.deepEqual(home.headerButton('desk'), BUTTON);
+  home.version = '0.5.0';
+  assert.throws(() => home.headerButton('desk'), /no Open a tab/);
+  home.where = has('Open a tab');
+  for (const version of ['0.4.0', '0.5.0']) {
+    home.version = version;
+    assert.deepEqual(home.headerButton('desk'), BUTTON);
+  }
+});
+
 test('it is night in every VM, whenever it starts', () => {
   for (let hour = 0; hour < 24; hour += 1) {
     const now = new Date(Date.UTC(2026, 6, 1, hour, 59));

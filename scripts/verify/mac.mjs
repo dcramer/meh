@@ -32,9 +32,9 @@ const betweenMenuBarAndDock = ({ width, height, density }) => [0, MENU_BAR * den
 const mehdOf = (release, chip) => ({ ...release, mehd: sumOf(join(release.folder, `mehd-darwin-${chip}`)) });
 
 class Mac extends Home {
-  constructor({ name, releases, offered, client, pictures, check, drew, skip, isHere, chip = 'arm64' }) {
+  constructor({ name, release, releases, offered, client, pictures, check, drew, skip, isHere, chip = 'arm64' }) {
     const guests = isHere ? new ThisMac() : new Macs(name);
-    super({ name, pictures, check, drew, project: `${guests.home}/calc`, itself: 'Mac', guests });
+    super({ name, release, pictures, check, drew, project: `${guests.home}/calc`, itself: 'Mac', guests });
     Object.assign(this, { releases, offered, client, skip, isHere, chip, disk: `meh-mac-${chip}.dmg` });
   }
 
