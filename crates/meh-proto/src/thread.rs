@@ -369,6 +369,26 @@ impl Summary {
                 self.stop_waiting();
             }
             EventKind::ModelChanged { choice } => self.choice = choice.clone(),
+            EventKind::HandedOff {
+                account, choice, ..
+            } => {
+                self.profile = *account;
+                self.choice = choice.clone();
+                self.running = false;
+                self.failed = false;
+                self.sign_in = None;
+                self.go_on();
+                self.auto_resume = false;
+                self.tries_again = false;
+                self.step = None;
+                self.goes_on = false;
+                self.due = false;
+                self.waits_for_you = None;
+                if !self.asks_something() {
+                    self.said = None;
+                    self.waiting_since_ms = None;
+                }
+            }
             EventKind::Paused {
                 until_ms,
                 auto_resume,

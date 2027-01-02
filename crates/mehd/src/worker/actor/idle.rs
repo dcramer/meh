@@ -121,7 +121,6 @@ impl Actor {
         (outcome, ok)
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "the handoff will call it"))]
     pub(super) async fn close_agent_for_handoff(&mut self) -> AgentGone {
         self.lost_output = false;
         if self.process.is_starting() {

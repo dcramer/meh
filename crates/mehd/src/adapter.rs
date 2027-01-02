@@ -78,6 +78,9 @@ pub trait Catalog: Send + Sync {
     fn is_ready(&self, _: ProfileId) -> bool {
         true
     }
+    fn has_model(&self, _: ProfileId, _: &ModelChoice) -> Reply<'_, bool> {
+        Box::pin(async { Ok(true) })
+    }
     fn set_profile(&self, id: ProfileId, harness: Harness, sign_in: SignInSpec);
     fn expect_sign_in(&self, _: ProfileId, _: Harness, _: SignInSpec) {}
     fn forget_keys(&self, _: &BTreeSet<ProfileId>) {}

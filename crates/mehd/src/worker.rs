@@ -390,6 +390,13 @@ enum Command {
     CloseAgentForHandoff {
         done: oneshot::Sender<actor::AgentGone>,
     },
+    #[cfg(test)]
+    HandOff {
+        account: ProfileId,
+        choice: ModelChoice,
+        note: Option<String>,
+        done: oneshot::Sender<std::result::Result<(), String>>,
+    },
     Pin(bool),
     Read(u64),
     Unread(Option<String>),
@@ -756,6 +763,10 @@ impl Worker {
         let advanced = store.advanced()?;
         let agents_off = store.setting(AGENTS_OFF)?;
         let fixes_itself = store.setting(FIXES_ITSELF)?;
+        let files = OnceLock::new();
+        if let Some(found) = store.files() {
+            let _ = files.set(found);
+        }
         let running = Arc::<Threads>::default();
         let shared = Arc::new(Shared {
             reader: store.reader()?.map(BlockingMutex::new),
@@ -786,7 +797,7 @@ impl Worker {
             threads: Arc::downgrade(&running),
             has_looked: watch::Sender::new(true),
             letters: Notify::new(),
-            files: OnceLock::new(),
+            files,
             mcp_resolver: OnceLock::new(),
             resource_origin_resolver: OnceLock::new(),
             space_preparer: OnceLock::new(),
@@ -999,6 +1010,34 @@ impl Worker {
                 .await
                 .unwrap_or_else(|_| actor::AgentGone::NotCertain("the thread is gone".to_owned())),
             Err(error) => actor::AgentGone::NotCertain(error.to_string()),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn hand_off(
+        &self,
+        thread: ThreadId,
+        account: ProfileId,
+        choice: ModelChoice,
+        note: Option<String>,
+    ) -> std::result::Result<(), String> {
+        let (done, result) = oneshot::channel();
+        let sent = self
+            .ask(
+                thread,
+                Command::HandOff {
+                    account,
+                    choice,
+                    note,
+                    done,
+                },
+            )
+            .await;
+        match sent {
+            Ok(()) => result
+                .await
+                .unwrap_or_else(|_| Err("the thread is gone".to_owned())),
+            Err(error) => Err(error.to_string()),
         }
     }
 
